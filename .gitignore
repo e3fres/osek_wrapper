@@ -1,0 +1,8 @@
+# ESP-IDF
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+# Bazel
+bazel-*
+user.bazelrc

@@ -1,0 +1,8 @@
+"""OSEK/VDX OS API on top of FreeRTOS (ESP-IDF). See docs/plan.md."""
+
+module(name = "osek_freertos", version = "0.0.0")
+
+bazel_dep(name = "rules_cc", version = "0.1.1")
+bazel_dep(name = "rules_shell", version = "0.4.0")
+
+# Phase 1 adds pinned http_archives for FreeRTOS-Kernel (POSIX port) and Unity.

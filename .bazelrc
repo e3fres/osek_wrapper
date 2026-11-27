@@ -1,0 +1,16 @@
+common --enable_bzlmod
+
+build --copt=-Wall
+build --conlyopt=-std=c11
+
+# AddressSanitizer + UBSan for host code. Note: targets using the FreeRTOS
+# POSIX port need --config=nosan (signals conflict with ASan), see docs/plan.md.
+build:asan --copt=-fsanitize=address,undefined
+build:asan --copt=-fno-omit-frame-pointer
+build:asan --linkopt=-fsanitize=address,undefined
+build:asan --strip=never
+build:nosan --copt=-fno-sanitize=all --linkopt=-fno-sanitize=all
+
+test --test_output=errors
+
+try-import %workspace%/user.bazelrc
