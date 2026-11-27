@@ -4,6 +4,13 @@ Status: **draft for review**. Nothing is implemented yet.
 
 Project: `~/projects/esp32/osek_freertos` (standalone; not part of any application).
 
+**Decisions so far**
+
+| Topic | Decision |
+|-------|----------|
+| Conformance classes | **BCC1 and ECC1** |
+| Project | Standalone repository, Bazel for host tests, `idf.py` for target builds |
+
 ## 1. Goal and scope
 
 Provide the **OSEK/VDX OS 2.2.3** API, so OSEK-style application code
@@ -12,9 +19,12 @@ unchanged on ESP-IDF's FreeRTOS. WiFi, lwIP, esp_timer and the other ESP-IDF
 services keep running as normal FreeRTOS tasks next to it.
 
 **In scope**
-- Conformance classes **BCC1, BCC2, ECC1, ECC2**
-- Tasks (basic and extended, preemptive and non-preemptive), multiple activation
-- Events, resources (immediate priority ceiling, `RES_SCHEDULER`)
+- Conformance classes **BCC1** (basic tasks) and **ECC1** (basic + extended tasks)
+  - each task can be activated **once** (no queued activations)
+  - **one task per priority**
+- Tasks: basic and extended, preemptive and non-preemptive
+- Events for extended tasks (32 per task; ECC1 requires at least 8)
+- Resources: immediate priority ceiling, `RES_SCHEDULER`
 - Counters and alarms (activate task, set event, callback; one-shot and cyclic)
 - Interrupt API and category 2 ISRs
 - Hook routines, standard and extended error status, `OSError*` macros
@@ -23,6 +33,8 @@ services keep running as normal FreeRTOS tasks next to it.
 - Host and on-target tests
 
 **Out of scope (v1)**
+- **BCC2 / ECC2**: multiple activation and several tasks per priority.
+  The design keeps that upgrade possible; see §3.8.
 - AUTOSAR OS extensions (schedule tables, memory protection, timing protection, OS-Applications)
 - OSEK COM / NM
 - Multi-core: the ESP32-C6 is single-core HP. Dual-core chips would pin everything to one core.
@@ -62,32 +74,30 @@ Principles:
 
 ### 3.1 Priorities
 
-OSEK requires that tasks of the same priority never preempt each other and run
-in activation (FIFO) order. ESP-IDF builds FreeRTOS with
-`configUSE_TIME_SLICING = 1`, which can't be changed, so equal-priority tasks
-would round-robin on every tick.
+With BCC1/ECC1 every task has its own priority, so OSEK tasks never share
+a priority level. One case still needs care. ESP-IDF builds FreeRTOS with
+`configUSE_TIME_SLICING = 1`, which can't be changed. A task holding a
+resource runs at the resource's ceiling, which equals the priority of the
+highest-priority task using it. If both had the same FreeRTOS priority,
+time slicing would let that other task run while the resource is held.
 
-**Solution: two FreeRTOS priorities per OSEK priority.**
+**Solution: even FreeRTOS priorities for tasks, odd ones for ceilings.**
 
-| OSEK state | FreeRTOS priority |
-|------------|-------------------|
-| Task with OSEK priority `p` is *ready* (queued) | `BASE + 2p` |
-| Task with OSEK priority `p` is *running* | `BASE + 2p + 1` (boost) |
+| OSEK situation | FreeRTOS priority |
+|----------------|-------------------|
+| Task with OSEK priority `p` (ready, running or about to wait) | `BASE + 2p` |
 | Task holding a resource with ceiling `c` | `BASE + 2c + 1` |
-| Non-preemptive task while running | Ceiling of `RES_SCHEDULER` |
+| Non-preemptive task while running | `RES_SCHEDULER` ceiling (`BASE + 2·max + 1`) |
 
-- A running task sits one level above its ready peers, so time slicing can't
-  rotate to them.
-- Waiting peers queue at `BASE + 2p` in the order they became ready, which is
-  FreeRTOS's FIFO insertion order. That gives OSEK FIFO order.
-- On termination the task drops to `BASE + 2p` and calls `taskYIELD()`. A
-  re-activated instance (BCC2) then goes behind its peers, as OSEK requires.
+The resource holder sits strictly above every task up to the ceiling, so none
+of them can run, time slicing included. Tasks above the ceiling still preempt.
 
 **Priority band:** WiFi (23), esp_timer (22), event loop (20) and lwIP (18)
 must stay above every OSEK task, or networking stalls. Default band is
-FreeRTOS **2…17**, which gives **8 OSEK priority levels** (0–7), configurable via
-Kconfig `OSEK_PRIO_BASE` / `OSEK_PRIO_LEVELS`. The configuration check rejects
-configurations that don't fit.
+FreeRTOS **2…17**, which gives **8 OSEK priorities (0–7)**. In BCC1/ECC1 that
+also means **at most 8 OSEK tasks**. The band is configurable via Kconfig
+`OSEK_PRIO_BASE` / `OSEK_PRIO_LEVELS`. The configuration check rejects
+configurations that don't fit or that give two tasks the same priority.
 
 ### 3.2 Tasks
 
@@ -98,15 +108,16 @@ static void runner(void *arg) {
     os_tcb_t *t = arg;
     for (;;) {
         port_wait_activation(t);          /* notification index 0 */
-        port_set_prio(t, RUNNING_PRIO(t));
         t->state = RUNNING;
+        if (t->non_preemptive)
+            port_set_prio(t, PRIO_SCHEDULER);
         PreTaskHook();
         if (setjmp(t->exit_ctx) == 0) {
             t->entry();                   /* TASK(x) body */
             os_error(E_OS_MISSINGEND);    /* returned without TerminateTask */
         }
         PostTaskHook();
-        os_task_finish(t);                /* activations--, state, prio drop, yield */
+        os_task_finish(t);                /* SUSPENDED, events cleared, prio reset */
     }
 }
 ```
@@ -114,10 +125,10 @@ static void runner(void *arg) {
 | Service | Implementation |
 |---------|----------------|
 | `TASK(x)` | `void OS_TASK_x(void)`. The body runs inside the runner. |
-| `ActivateTask(t)` | In a critical section: `activations++` (limit → `E_OS_LIMIT`). If suspended: `READY`, then notify index 0. From ISR: `vTaskNotifyGiveIndexedFromISR` + yield. |
-| `TerminateTask()` | Checks: no resources held (`E_OS_RESOURCE`), not ISR level (`E_OS_CALLEVEL`). Clears events, then `longjmp(t->exit_ctx)`. |
-| `ChainTask(t)` | Activate `t`, then terminate (one critical section, so no window). |
-| `Schedule()` | Non-preemptive caller: drop to `BASE + 2p + 1`, `taskYIELD()`, raise back again. |
+| `ActivateTask(t)` | In a critical section: if `t` isn't `SUSPENDED`, return `E_OS_LIMIT` (BCC1/ECC1: one activation). Otherwise `READY`, then notify index 0. From ISR: `vTaskNotifyGiveIndexedFromISR` + yield. |
+| `TerminateTask()` | Checks: no resources held (`E_OS_RESOURCE`), not ISR level (`E_OS_CALLEVEL`). Then `longjmp(t->exit_ctx)`. |
+| `ChainTask(t)` | Activate `t`, then terminate, in one critical section so there's no window. Chaining to itself is allowed. |
+| `Schedule()` | Non-preemptive caller: drop to `BASE + 2p`, `taskYIELD()` so higher-priority ready tasks run, then raise back to `RES_SCHEDULER`. Preemptive caller: no-op (`E_OK`). |
 | `GetTaskID` / `GetTaskState` | Read from the TCB. |
 
 `longjmp` is safe here: it stays within the same task's stack and is only
@@ -128,14 +139,16 @@ status.
 normally share one. That costs RAM (e.g. 8 tasks × 3 KB = 24 KB of the C6's
 512 KB). Stack sizes are set per task in the configuration.
 
-### 3.3 Events (ECC1/ECC2)
+### 3.3 Events (ECC1)
 
+- Only extended tasks own events. Calling the event services for a basic task
+  returns `E_OS_ACCESS` (extended status).
 - The TCB holds `events_set` and `events_wait` (32-bit `EventMaskType`).
 - `SetEvent`: in a critical section, OR in the bits. If the task is `WAITING`
   and `set & wait`, set it to `READY` and notify **index 1**.
-- `WaitEvent(mask)`: if no bit is set, `WAITING`, drop priority to
-  `BASE + 2p`, block on notification index 1. When woken, boost to running
-  priority again.
+- `WaitEvent(mask)`: if none of the bits is set, set `WAITING` and block on
+  notification index 1. A non-preemptive task drops to `BASE + 2p` while waiting.
+  Not allowed while holding a resource (`E_OS_RESOURCE`).
 - `ClearEvent` / `GetEvent`: TCB only.
 - Requires `CONFIG_FREERTOS_TASK_NOTIFICATION_ARRAY_ENTRIES=2` (index 0 =
   activation, index 1 = event wakeup). No event groups are used, so there's no
@@ -162,6 +175,9 @@ normally share one. That costs RAM (e.g. 8 tasks × 3 KB = 24 KB of the C6's
   is checked and expired alarms run their action:
   `ActivateTask` / `SetEvent` through the ISR path, or `ALARMCALLBACK(x)`.
   Callbacks run in tick-ISR context, which matches OSEK.
+- An alarm that activates a task that is still running gets `E_OS_LIMIT`,
+  reported to `ErrorHook`. This is the normal BCC1 behaviour when a period
+  overruns.
 - `SetRelAlarm`, `SetAbsAlarm`, `CancelAlarm`, `GetAlarm`, `GetAlarmBase`,
   `IncrementCounter` (software counters, from task or ISR).
 - Optional later: a hardware counter on `gptimer` for sub-tick resolution.
@@ -199,16 +215,27 @@ extended status (`E_OS_CALLEVEL`).
   `OSErrorGetServiceId()` and the parameter macros are kept in a per-call
   record for `ErrorHook`.
 
+### 3.8 Upgrade path to BCC2/ECC2 (not in v1)
+
+To add BCC2/ECC2 later:
+- Replace the `SUSPENDED` check in `ActivateTask` with an activation counter.
+- Add a "running boost" at `BASE + 2p + 1`, so a running task sits above its
+  same-priority peers. Time slicing can't rotate to them, and waiting peers
+  keep FIFO order. The even/odd band already leaves room for it.
+
+The v1 data structures reserve the counter field, so the upgrade doesn't
+change the public API.
+
 ## 4. Configuration
 
-**Phase 1: X-macro configuration in C** (`osek_cfg.h` in the application):
+**X-macro configuration in C** (`osek_cfg.h` in the application):
 
 ```c
-/*          name      prio  act  type      sched    stack  autostart */
+/*          name      prio  type      sched  stack  autostart */
 #define OS_TASKS(X) \
-    X(Fetch,     2,    1,  EXTENDED, FULL,    6144,  OSDEFAULTAPPMODE) \
-    X(Led,       5,    1,  BASIC,    FULL,    2048,  0) \
-    X(Log,       1,    4,  BASIC,    NON,     3072,  0)
+    X(Fetch,     2,    EXTENDED, FULL,  6144,  OSDEFAULTAPPMODE) \
+    X(Led,       5,    BASIC,    FULL,  2048,  0) \
+    X(Log,       1,    BASIC,    NON,   3072,  0)
 
 #define OS_RESOURCES(X)  X(ScheduleData, Fetch, Led)   /* users -> ceiling */
 #define OS_EVENTS(X)     X(EvWifiUp, Fetch) X(EvRefresh, Fetch)
@@ -217,12 +244,18 @@ extended status (`E_OS_CALLEVEL`).
 ```
 
 The X-macros generate IDs, control-block tables, static stacks, resource
-ceilings and `_Static_assert` sanity checks (band fit, ID ranges) at
-compile time.
+ceilings and compile-time `_Static_assert` checks:
+- unique task priorities (BCC1/ECC1)
+- priorities fit the band
+- events only on extended tasks
+- ID ranges
 
-**Phase 2 (optional): OIL generator.** `tools/oil2c.py` turns a standard
-`.oil` file into `osek_cfg.h`. It hooks into the ESP-IDF CMake build
-(`add_custom_command`) and Bazel (`genrule`), and gets its own pytest tests.
+There is no activation column: each task has exactly one activation.
+
+**Later (optional): OIL generator.** `tools/oil2c.py` turns a standard
+`.oil` file into `osek_cfg.h`, rejecting `ACTIVATION > 1` and shared
+priorities. It hooks into the ESP-IDF CMake build (`add_custom_command`) and
+Bazel (`genrule`), and gets its own pytest tests.
 
 ## 5. Code layout
 
@@ -252,7 +285,7 @@ osek_freertos/
 ├── third_party/                 BUILD files for FreeRTOS-Kernel and Unity
 └── tools/
     ├── idf.sh                   idf.py wrapper for `bazel run` targets
-    └── oil2c.py                 phase 9
+    └── oil2c.py                 phase 8 (optional)
 ```
 
 ## 6. Implementation phases
@@ -262,17 +295,15 @@ Each phase ends with passing tests and a commit.
 | Phase | Content | Exit criteria |
 |-------|---------|---------------|
 | 0 | Review this plan, settle the open questions (§9) | Plan approved |
-| 1 | Skeleton: types, status codes, X-macro config, port layer, `StartOS`/`ShutdownOS`, `StartupHook`/`ShutdownHook`, app modes | Empty config boots on C6; host build |
-| 2 | **BCC1**: `ActivateTask`, `TerminateTask`, `ChainTask`, `Schedule`, `GetTaskID`, `GetTaskState`, preemptive and non-preemptive, priority boost scheme | Preemption/ordering tests pass |
-| 3 | **BCC2**: multiple activation, several tasks per priority, FIFO | FIFO and activation-limit tests |
-| 4 | **Resources**: ceiling protocol, `RES_SCHEDULER`, LIFO checks | Priority inversion test |
-| 5 | **ECC1/ECC2**: events, `WAITING` state | Event wait/set tests from task and ISR |
-| 6 | **Interrupts**: interrupt API, `ISR(x)` category 2 wrapper, call-level checks | GPIO ISR activates task on target |
-| 7 | **Counters/alarms**: tick-driven `SystemTimer`, software counters, all alarm actions | Alarm period accuracy ±1 tick |
-| 8 | **Error handling**: extended status for every service, `ErrorHook`, `OSError*` macros | Every service's error codes tested |
-| 9 | Optional **OIL generator** | `.oil` → identical tables |
-| 10 | **Example** `examples/blink_osek`: LED task activated by a cyclic alarm, an extended task waiting for a GPIO ISR event, a resource shared with WiFi-connected code | Runs on ESP32-C6, documented in README |
-| 11 | Optional: let other apps (e.g. `thrash_schedule`) use the component | Separate decision, done in that project |
+| 1 | Skeleton: types, status codes, X-macro config with compile-time checks, port layer, `StartOS`/`ShutdownOS`, `StartupHook`/`ShutdownHook`, app modes | Empty config boots on C6; host build |
+| 2 | **BCC1 tasks**: `ActivateTask` (single activation, `E_OS_LIMIT`), `TerminateTask`, `ChainTask`, `Schedule`, `GetTaskID`, `GetTaskState`, preemptive and non-preemptive, priority mapping | Preemption and ordering tests pass |
+| 3 | **Resources**: ceiling protocol on odd priorities, `RES_SCHEDULER`, LIFO checks | Priority-inversion and time-slicing tests |
+| 4 | **ECC1**: extended tasks, events, `WAITING` state | Event wait/set tests from task and ISR |
+| 5 | **Interrupts**: interrupt API, `ISR(x)` category 2 wrapper, call-level checks | GPIO ISR activates task on target |
+| 6 | **Counters/alarms**: tick-driven `SystemTimer`, software counters, all alarm actions | Alarm period accuracy ±1 tick; overrun → `E_OS_LIMIT` |
+| 7 | **Error handling**: extended status for every service, `ErrorHook`, `OSError*` macros | Every service's error codes tested |
+| 8 | Optional **OIL generator** | `.oil` → identical tables |
+| 9 | **Example** `examples/blink_osek`: LED task activated by a cyclic alarm, an extended task waiting for a GPIO ISR event, a resource shared between two tasks | Runs on ESP32-C6, documented in README |
 
 ## 7. Test strategy
 
@@ -281,19 +312,24 @@ Each phase ends with passing tests and a commit.
   execution trace (`"A start, B preempts, B end, A end"`) and compare it with
   the expected OSEK order. The POSIX port uses signals, which conflict with
   ASan, so these targets build with `--config=nosan`.
-- **Target (ESP32-C6):** Unity test app under `components/osek/test`. Covers
-  real interrupts, tick accuracy, and coexistence with WiFi (OSEK load must not
+- **Target (ESP32-C6):** Unity test app in `test_app/`. Covers real
+  interrupts, tick accuracy, and coexistence with WiFi (OSEK load must not
   starve lwIP).
-- **Conformance:** organise the tests along the OSEK/VDX OS test plan
-  (per-service, per-conformance-class test cases) so coverage can be shown.
-- Keep the existing `schedule_logic` tests unchanged.
+- **Conformance:** organise the tests along the OSEK/VDX OS test plan, using
+  only the **BCC1 and ECC1** test cases, so coverage can be shown per class.
+- **BCC1/ECC1-specific cases:**
+  - `ActivateTask` on a non-suspended task → `E_OS_LIMIT`
+  - `ChainTask` to self
+  - a resource holder can't be time-sliced against the task at the ceiling priority
+  - config with duplicate priorities or events on basic tasks fails to compile
 
 ## 8. Risks
 
 | Risk | Mitigation |
 |------|------------|
-| Only 8 OSEK priority levels in the default band | Configurable band. Document the trade-off against WiFi/lwIP priorities. |
-| FreeRTOS time slicing breaks same-priority semantics | Running-boost scheme (§3.1), covered by host and target tests |
+| At most 8 OSEK tasks/priorities in the default band | Configurable band. Document the trade-off against WiFi/lwIP priorities. |
+| Time slicing between a resource holder and the task at the ceiling priority | Ceilings on odd priorities (§3.1), covered by host and target tests |
+| Cyclic alarm overruns lose activations (BCC1 has no queueing) | `E_OS_LIMIT` reported to `ErrorHook`; documented; BCC2 upgrade path (§3.8) |
 | `longjmp` out of a task body skips application cleanup | That matches OSEK semantics. Extended status forbids `TerminateTask` with resources held or inside a critical section. |
 | Tick-hook alarms add ISR latency | Delta list, so only the head is checked per tick. Measure on target. |
 | RAM: one stack per task | Per-task stack sizes. Use `uxTaskGetStackHighWaterMark` in a debug build to tune them. |
@@ -303,7 +339,6 @@ Each phase ends with passing tests and a commit.
 ## 9. Open questions for review
 
 1. **Direction:** is the OSEK API on top of FreeRTOS what you want, or the reverse?
-2. **Conformance target:** full ECC2 as planned, or start with BCC1/ECC1 only?
-3. **Configuration:** X-macros first (recommended), or the OIL generator from the start?
-4. **Example:** is `blink_osek` enough as a demo, or do you want a WiFi-based example?
-5. **OSEK version:** OSEK/VDX OS 2.2.3, or would AUTOSAR OS naming/semantics be preferred?
+2. **Configuration:** X-macros first (recommended), or the OIL generator from the start?
+3. **Example:** is `blink_osek` enough as a demo, or do you want a WiFi-based example?
+4. **OSEK version:** OSEK/VDX OS 2.2.3, or would AUTOSAR OS naming/semantics be preferred?
