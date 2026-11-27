@@ -13,6 +13,7 @@ Project: `~/projects/esp32/osek_freertos` (standalone; not part of any applicati
 | Standard | **OSEK/VDX OS 2.2.3** naming and semantics (not AUTOSAR OS) |
 | Configuration | **Compile-time X-macros in C**; OIL generator only as an optional later phase |
 | Example | `examples/blink_osek` |
+| Emulation | **QEMU** (Espressif fork, machine `esp32c3`) for target tests without hardware; the ESP32-C6 board stays the reference target |
 | Project | Standalone repository, Bazel for host tests, `idf.py` for target builds |
 
 ## 1. Goal and scope
@@ -43,6 +44,7 @@ services keep running as normal FreeRTOS tasks next to it.
 - OSEK COM / NM
 - Multi-core: the ESP32-C6 is single-core HP. Dual-core chips would pin everything to one core.
 - Hard real-time guarantees beyond what FreeRTOS gives
+- Emulating WiFi, RMT/WS2812 or the ESP32-C6 itself (QEMU doesn't support them, see §7.1)
 
 **Direction:** OSEK API *on top of* FreeRTOS. The reverse, the FreeRTOS API
 on an OSEK kernel, is not planned.
@@ -283,31 +285,34 @@ osek_freertos/
 │   ├── port/os_port.h           port interface
 │   ├── port/os_port_freertos.c  FreeRTOS / ESP-IDF implementation
 │   └── test/                    on-target Unity tests
-├── test_app/                    idf.py project running the target tests (esp32c6)
+├── test_app/                    idf.py project running the target tests (esp32c6 board, esp32c3 QEMU)
+│   └── sdkconfig.defaults.esp32c3 / .esp32c6
 ├── examples/blink_osek/         minimal ESP-IDF app: alarm-driven LED task, event wait
+│                                (LED backend RGB / GPIO / LOG for QEMU)
 ├── tests/                       host tests (Bazel, FreeRTOS POSIX port)
 ├── third_party/                 BUILD files for FreeRTOS-Kernel and Unity
 └── tools/
     ├── idf.sh                   idf.py wrapper for `bazel run` targets
+    ├── qemu.sh                  build + run in QEMU, Unity result as exit code
     └── oil2c.py                 phase 8 (optional)
 ```
 
 ## 6. Implementation phases
 
-Each phase ends with passing tests and a commit.
+Each phase ends with passing tests and a commit. From phase 1 on, "passing" means host tests **and** `//:qemu_test`, plus a run on the C6 board when one is connected.
 
 | Phase | Content | Exit criteria |
 |-------|---------|---------------|
 | 0 | Review this plan, settle the open questions (§9) | ✅ Done 2026-11-27 |
-| 1 | Skeleton: types, status codes, X-macro config with compile-time checks, port layer, `StartOS`/`ShutdownOS`, `StartupHook`/`ShutdownHook`, app modes | Empty config boots on C6; host build |
+| 1 | Skeleton: types, status codes, X-macro config with compile-time checks, port layer, `StartOS`/`ShutdownOS`, `StartupHook`/`ShutdownHook`, app modes. **QEMU setup:** install `qemu-riscv32`, `test_app` for esp32c3, `tools/qemu.sh`, `//:qemu_test` | Empty config boots on C6 **and in QEMU**; host build; `bazel run //:qemu_test` passes |
 | 2 | **BCC1 tasks**: `ActivateTask` (single activation, `E_OS_LIMIT`), `TerminateTask`, `ChainTask`, `Schedule`, `GetTaskID`, `GetTaskState`, preemptive and non-preemptive, priority mapping | Preemption and ordering tests pass |
 | 3 | **Resources**: ceiling protocol on odd priorities, `RES_SCHEDULER`, LIFO checks | Priority-inversion and time-slicing tests |
 | 4 | **ECC1**: extended tasks, events, `WAITING` state | Event wait/set tests from task and ISR |
-| 5 | **Interrupts**: interrupt API, `ISR(x)` category 2 wrapper, call-level checks | GPIO ISR activates task on target |
-| 6 | **Counters/alarms**: tick-driven `SystemTimer`, software counters, all alarm actions | Alarm period accuracy ±1 tick; overrun → `E_OS_LIMIT` |
+| 5 | **Interrupts**: interrupt API, `ISR(x)` category 2 wrapper, call-level checks | gptimer ISR activates task in QEMU and on C6; GPIO ISR on C6 |
+| 6 | **Counters/alarms**: tick-driven `SystemTimer`, software counters, all alarm actions | Tick counts exact in QEMU (`-icount`); period accuracy ±1 tick on C6; overrun → `E_OS_LIMIT` |
 | 7 | **Error handling**: extended status for every service, `ErrorHook`, `OSError*` macros | Every service's error codes tested |
 | 8 | Optional **OIL generator** | `.oil` → identical tables |
-| 9 | **Example** `examples/blink_osek`: LED task activated by a cyclic alarm, an extended task waiting for a GPIO ISR event, a resource shared between two tasks | Runs on ESP32-C6, documented in README |
+| 9 | **Example** `examples/blink_osek`: LED task activated by a cyclic alarm, an extended task waiting for an ISR event, a resource shared between two tasks | Runs on ESP32-C6 and in QEMU (`bazel run //:qemu_example`, LOG backend), documented in README |
 
 ## 7. Test strategy
 
@@ -316,6 +321,8 @@ Each phase ends with passing tests and a commit.
   execution trace (`"A start, B preempts, B end, A end"`) and compare it with
   the expected OSEK order. The POSIX port uses signals, which conflict with
   ASan, so these targets build with `--config=nosan`.
+- **Emulator (QEMU, ESP32-C3):** the same Unity test app and the example, run
+  in QEMU without hardware. See §7.1.
 - **Target (ESP32-C6):** Unity test app in `test_app/`. Covers real
   interrupts, tick accuracy, and coexistence with WiFi (OSEK load must not
   starve lwIP).
@@ -326,6 +333,58 @@ Each phase ends with passing tests and a commit.
   - `ChainTask` to self
   - a resource holder can't be time-sliced against the task at the ceiling priority
   - config with duplicate priorities or events on basic tasks fails to compile
+
+### 7.1 QEMU emulation
+
+**Why the ESP32-C3:** Espressif's QEMU (`qemu-riscv32`, `esp_develop_9.2.2`
+for ESP-IDF v6.0) emulates the ESP32, ESP32-S3 and ESP32-C3, but not the
+ESP32-C6. The C3 is the closest match:
+- single-core RISC-V
+- the same ESP-IDF FreeRTOS port
+- the same `esp_intr_alloc`, systimer tick and gptimer APIs
+
+The OSEK layer only uses ESP-IDF APIs, never registers directly, so the same
+code builds for both chips.
+
+**Three test tiers:**
+
+| Tier | Runs on | What it proves |
+|------|---------|----------------|
+| Host | Linux, FreeRTOS POSIX port (Bazel) | OSEK semantics, scheduling traces, error codes. Fast and on every change. |
+| **Emulator** | **QEMU `esp32c3`** | Real ESP-IDF FreeRTOS port, real interrupt path (ISR cat 2, `FromISR`, `portYIELD_FROM_ISR`), tick-hook alarms, `StartOS` from `app_main`, stack sizes, boot. No hardware needed. |
+| Hardware | ESP32-C6 board | The actual chip, WiFi coexistence, LED, real-time accuracy |
+
+**What can't be emulated, and the workaround:**
+
+| Feature | In QEMU | Workaround |
+|---------|---------|------------|
+| WiFi / lwIP coexistence | Not emulated | Hardware tier only. QEMU has an `open_eth` Ethernet NIC if a network load test is wanted later. |
+| RMT (WS2812 LED) | Not emulated | `blink_osek` gets an LED backend selected by Kconfig: `RGB` (C6), `GPIO`, or `LOG`, which prints LED on/off and is the QEMU default |
+| GPIO input interrupts | No external stimulus | ISR tests use a **gptimer alarm interrupt** as the category 2 ISR source, which works in QEMU and on hardware. GPIO ISRs are tested on hardware only. |
+| Real-time timing | Host-speed dependent | Run with `-icount` (deterministic virtual time) via `idf.py qemu --qemu-extra-args`. Timing assertions in QEMU check order and tick counts, not wall-clock µs. |
+| ESP32-C6 specifics (interrupt matrix, LP core) | C3 differs | Kept out of the OSEK layer. Hardware tier covers them. |
+
+**Build setup:**
+- `test_app/` and `examples/blink_osek/` get `sdkconfig.defaults.esp32c3` (LED
+  backend `LOG`, larger log buffer) next to `sdkconfig.defaults.esp32c6`.
+- Separate build directories per chip:
+  `idf.py -B build_qemu -D SDKCONFIG=sdkconfig.qemu set-target esp32c3`.
+  Building for QEMU never touches the C6 `sdkconfig`.
+- Bazel run targets (`tools/qemu.sh`):
+
+  | Command | What it does |
+  |---------|--------------|
+  | `bazel run //:qemu_test` | Build `test_app` for esp32c3, run it in QEMU, return the Unity result as the exit code (timeout guarded) |
+  | `bazel run //:qemu_example` | Run `blink_osek` in QEMU with the serial monitor |
+  | `bazel run //:qemu_debug` | QEMU with a GDB server (`idf.py qemu gdb`) |
+- **Automated result parsing:** the test app prints Unity's summary and
+  `qemu.sh` exits with its status. `pytest-embedded` (`--embedded-services
+  idf,qemu`) is an option later for richer assertions; it isn't installed in
+  the ESP-IDF Python env today.
+
+**One-time install (needs approval when we get there):**
+`python $IDF_PATH/tools/idf_tools.py install qemu-riscv32`. This writes to
+`~/.espressif`, outside the project. ESP-IDF on this machine doesn't have it yet.
 
 ## 8. Risks
 
@@ -339,6 +398,9 @@ Each phase ends with passing tests and a commit.
 | RAM: one stack per task | Per-task stack sizes. Use `uxTaskGetStackHighWaterMark` in a debug build to tune them. |
 | Pre/PostTaskHook not called on every preemption | Documented deviation. Trace-macro option later. |
 | ESP-IDF FreeRTOS differs from upstream (spinlocks, `xPortInIsrContext`) | Keep all of it in `port/`. The host port provides equivalents. |
+| QEMU emulates the ESP32-C3, not the C6 | No chip-specific code in the OSEK layer. Every phase still ends with a hardware run on the C6. |
+| QEMU timing isn't real time, so tests flake | `-icount` deterministic time. QEMU tests assert ordering and tick counts only. |
+| QEMU gaps (WiFi, RMT, GPIO stimulus) | LED `LOG` backend, gptimer as the ISR source, WiFi tests on hardware only (§7.1) |
 
 ## 9. Resolved questions
 
@@ -349,3 +411,4 @@ Each phase ends with passing tests and a commit.
 | 3 | Example: is `blink_osek` enough as a demo? | Yes |
 | 4 | OSEK/VDX OS 2.2.3 or AUTOSAR OS naming/semantics? | OSEK/VDX OS 2.2.3 |
 | – | Conformance classes | BCC1 and ECC1 |
+| – | Emulation | QEMU, machine `esp32c3` (no C6 support in QEMU) |
