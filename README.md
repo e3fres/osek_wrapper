@@ -13,7 +13,9 @@ and the compile-time configuration work. Tasks come in phase 2.
 - ESP-IDF v6.0 (`~/projects/esp32/esp-idf`, or set `IDF_PATH`)
 - Bazel 8.4.2 via Bazelisk (`.bazelversion`)
 - For QEMU: `python $IDF_PATH/tools/idf_tools.py install qemu-riscv32`, plus the
-  system libraries `libsdl2-2.0-0` and `libslirp0`
+  system libraries `libsdl2-2.0-0` and `libslirp0`. ESP-IDF only puts tools on
+  `PATH` for the chips it was installed for, so `tools/idf.sh` adds the
+  installed QEMU itself when it is missing.
 
 ## Commands
 

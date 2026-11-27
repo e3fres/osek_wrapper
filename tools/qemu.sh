@@ -38,6 +38,7 @@ test)
     for ((i = 0; i < timeout_s * 10; i++)); do
         if line=$(grep -a -m1 -E "OSEK_TEST_RESULT: (PASS|FAIL)" "${log}"); then
             result="${line##*: }"
+            result="${result%$'\r'}" # serial output is CRLF
             sleep 0.2 # let the rest of the output arrive
             break
         fi

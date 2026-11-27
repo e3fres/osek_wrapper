@@ -25,6 +25,15 @@ if ! command -v idf.py >/dev/null 2>&1; then
     . "${IDF_PATH}/export.sh" >/dev/null
 fi
 
+# ESP-IDF only exports tools for the chips it was installed for (here: esp32c6),
+# so QEMU (registered for esp32c3) is installed but not on PATH. Add it.
+if ! command -v qemu-system-riscv32 >/dev/null 2>&1; then
+    for qemu_bin in "${IDF_TOOLS_PATH:-$HOME/.espressif}"/tools/qemu-riscv32/*/qemu/bin; do
+        [[ -x "${qemu_bin}/qemu-system-riscv32" ]] && PATH="${qemu_bin}:${PATH}"
+    done
+    export PATH
+fi
+
 build="${project}/build_${chip}"
 idf=(idf.py -C "${project}" -B "${build}" -D "SDKCONFIG=${build}/sdkconfig")
 

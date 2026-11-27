@@ -308,7 +308,7 @@ Each phase ends with passing tests and a commit. From phase 1 on, "passing" mean
 | Phase | Content | Exit criteria |
 |-------|---------|---------------|
 | 0 | Review this plan, settle the open questions (§9) | ✅ Done 2026-11-27 |
-| 1 | 🔄 **In progress.** Skeleton: types, status codes, X-macro config with compile-time checks, port layer, `StartOS`/`ShutdownOS`, `StartupHook`/`ShutdownHook`, app modes. **QEMU setup:** install `qemu-riscv32`, `test_app` for esp32c3, `tools/qemu.sh`, `//:qemu_test` | Empty config boots on C6 **and in QEMU**; host build; `bazel run //:qemu_test` passes |
+| 1 | 🔄 **Host ✅, QEMU ✅ (2026-11-27); ESP32-C6 board run pending.** Skeleton: types, status codes, X-macro config with compile-time checks, port layer, `StartOS`/`ShutdownOS`, `StartupHook`/`ShutdownHook`, app modes. **QEMU setup:** install `qemu-riscv32`, `test_app` for esp32c3, `tools/qemu.sh`, `//:qemu_test` | Empty config boots on C6 **and in QEMU**; host build; `bazel run //:qemu_test` passes |
 | 2 | **BCC1 tasks**: `ActivateTask` (single activation, `E_OS_LIMIT`), `TerminateTask`, `ChainTask`, `Schedule`, `GetTaskID`, `GetTaskState`, preemptive and non-preemptive, priority mapping | Preemption and ordering tests pass |
 | 3 | **Resources**: ceiling protocol on odd priorities, `RES_SCHEDULER`, LIFO checks | Priority-inversion and time-slicing tests |
 | 4 | **ECC1**: extended tasks, events, `WAITING` state | Event wait/set tests from task and ISR |
