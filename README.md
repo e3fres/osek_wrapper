@@ -4,7 +4,7 @@ The OSEK/VDX OS 2.2.3 API (tasks, events, resources, alarms, ISRs, hooks) on
 top of ESP-IDF's FreeRTOS, as a reusable ESP-IDF component. First target is
 the ESP32-C6.
 
-**Status:** planning. See [docs/plan.md](docs/plan.md) for the design,
+**Status:** plan approved, implementation not started. See [docs/plan.md](docs/plan.md) for the design,
 phases and open questions.
 
 ## Build environment

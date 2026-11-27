@@ -1,6 +1,6 @@
 # Plan: OSEK/VDX OS API on top of FreeRTOS (ESP-IDF, ESP32-C6)
 
-Status: **draft for review**. Nothing is implemented yet.
+Status: **approved** (2026-11-27). Implementation starts at phase 1.
 
 Project: `~/projects/esp32/osek_freertos` (standalone; not part of any application).
 
@@ -8,7 +8,11 @@ Project: `~/projects/esp32/osek_freertos` (standalone; not part of any applicati
 
 | Topic | Decision |
 |-------|----------|
+| Direction | OSEK API **on top of** FreeRTOS |
 | Conformance classes | **BCC1 and ECC1** |
+| Standard | **OSEK/VDX OS 2.2.3** naming and semantics (not AUTOSAR OS) |
+| Configuration | **Compile-time X-macros in C**; OIL generator only as an optional later phase |
+| Example | `examples/blink_osek` |
 | Project | Standalone repository, Bazel for host tests, `idf.py` for target builds |
 
 ## 1. Goal and scope
@@ -40,8 +44,8 @@ services keep running as normal FreeRTOS tasks next to it.
 - Multi-core: the ESP32-C6 is single-core HP. Dual-core chips would pin everything to one core.
 - Hard real-time guarantees beyond what FreeRTOS gives
 
-**Direction assumption:** OSEK API *on top of* FreeRTOS. The reverse, the
-FreeRTOS API on an OSEK kernel, is not planned.
+**Direction:** OSEK API *on top of* FreeRTOS. The reverse, the FreeRTOS API
+on an OSEK kernel, is not planned.
 
 ## 2. Architecture
 
@@ -294,7 +298,7 @@ Each phase ends with passing tests and a commit.
 
 | Phase | Content | Exit criteria |
 |-------|---------|---------------|
-| 0 | Review this plan, settle the open questions (§9) | Plan approved |
+| 0 | Review this plan, settle the open questions (§9) | ✅ Done 2026-11-27 |
 | 1 | Skeleton: types, status codes, X-macro config with compile-time checks, port layer, `StartOS`/`ShutdownOS`, `StartupHook`/`ShutdownHook`, app modes | Empty config boots on C6; host build |
 | 2 | **BCC1 tasks**: `ActivateTask` (single activation, `E_OS_LIMIT`), `TerminateTask`, `ChainTask`, `Schedule`, `GetTaskID`, `GetTaskState`, preemptive and non-preemptive, priority mapping | Preemption and ordering tests pass |
 | 3 | **Resources**: ceiling protocol on odd priorities, `RES_SCHEDULER`, LIFO checks | Priority-inversion and time-slicing tests |
@@ -336,9 +340,12 @@ Each phase ends with passing tests and a commit.
 | Pre/PostTaskHook not called on every preemption | Documented deviation. Trace-macro option later. |
 | ESP-IDF FreeRTOS differs from upstream (spinlocks, `xPortInIsrContext`) | Keep all of it in `port/`. The host port provides equivalents. |
 
-## 9. Open questions for review
+## 9. Resolved questions
 
-1. **Direction:** is the OSEK API on top of FreeRTOS what you want, or the reverse?
-2. **Configuration:** X-macros first (recommended), or the OIL generator from the start?
-3. **Example:** is `blink_osek` enough as a demo, or do you want a WiFi-based example?
-4. **OSEK version:** OSEK/VDX OS 2.2.3, or would AUTOSAR OS naming/semantics be preferred?
+| # | Question | Answer |
+|---|----------|--------|
+| 1 | Direction: OSEK API on top of FreeRTOS, or the reverse? | On top of FreeRTOS |
+| 2 | Configuration: X-macros first, or an OIL generator from the start? | Compile-time X-macros |
+| 3 | Example: is `blink_osek` enough as a demo? | Yes |
+| 4 | OSEK/VDX OS 2.2.3 or AUTOSAR OS naming/semantics? | OSEK/VDX OS 2.2.3 |
+| – | Conformance classes | BCC1 and ECC1 |
