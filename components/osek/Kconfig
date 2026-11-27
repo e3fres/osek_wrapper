@@ -1,0 +1,41 @@
+menu "OSEK/VDX OS"
+
+    choice OSEK_STATUS
+        prompt "Error status"
+        default OSEK_STATUS_EXTENDED
+        help
+            Extended status checks IDs, call level, resource order and missing
+            TerminateTask, and reports errors to ErrorHook. Standard status
+            only returns the codes required by OSEK for standard status.
+
+        config OSEK_STATUS_EXTENDED
+            bool "Extended"
+        config OSEK_STATUS_STANDARD
+            bool "Standard"
+    endchoice
+
+    config OSEK_PRIO_BASE
+        int "Lowest FreeRTOS priority used by OSEK"
+        range 1 20
+        default 2
+        help
+            OSEK priority p maps to FreeRTOS priority BASE + 2p (tasks) and
+            BASE + 2p + 1 (resource ceilings). Keep the whole band below the
+            lwIP (18) and WiFi (23) task priorities.
+
+    config OSEK_PRIO_LEVELS
+        int "Number of OSEK priority levels"
+        range 1 11
+        default 8
+        help
+            With BCC1/ECC1 this is also the maximum number of OSEK tasks.
+            The band uses FreeRTOS priorities BASE .. BASE + 2*LEVELS - 1.
+
+    config OSEK_SHUTDOWN_RESTART
+        bool "Restart the chip on ShutdownOS"
+        default n
+        help
+            If disabled, ShutdownOS stops the OSEK layer and parks; other
+            ESP-IDF tasks keep running. If enabled, the chip restarts.
+
+endmenu

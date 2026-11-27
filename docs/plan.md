@@ -205,13 +205,17 @@ extended status (`E_OS_CALLEVEL`).
 ### 3.7 Startup, shutdown, hooks, errors
 
 - `StartOS(mode)`: called from `app_main` after ESP-IDF init (NVS, WiFi
-  etc.). Creates all OSEK tasks suspended, then calls `StartupHook`
-  with OS interrupts suspended. Auto-start tasks and alarms for `mode` are
-  activated, and `app_main`'s task is deleted. Does not return.
+  etc.). Creates all OSEK tasks suspended, then calls `StartupHook`.
+  Auto-start tasks and alarms for `mode` are activated, and `app_main`'s task
+  is deleted. Does not return.
+- **Deviation:** `StartupHook` runs with interrupts enabled. Masking them would
+  break `printf`/logging in the hook on ESP-IDF. No OSEK task can run during
+  the hook, because tasks are only activated after it returns.
 - `ShutdownOS(err)`: `ShutdownHook(err)`, stops alarms, suspends OSEK tasks,
   then parks. Kconfig option to `esp_restart()` instead.
-- Hooks are weak symbols, each enabled by configuration: `ErrorHook`,
-  `PreTaskHook`, `PostTaskHook`, `StartupHook`, `ShutdownHook`.
+- Hooks are weak symbols with empty defaults (`src/hooks.c`): `ErrorHook`,
+  `PreTaskHook`, `PostTaskHook`, `StartupHook`, `ShutdownHook`. Defining one in
+  the application enables it; no configuration switch is needed.
 - **Deviation:** Pre/PostTaskHook run at activation start/end and around
   `WaitEvent`, not on every preemption. Exact per-switch hooks would need
   FreeRTOS trace macros (`traceTASK_SWITCHED_IN`), which ESP-IDF doesn't expose
@@ -304,7 +308,7 @@ Each phase ends with passing tests and a commit. From phase 1 on, "passing" mean
 | Phase | Content | Exit criteria |
 |-------|---------|---------------|
 | 0 | Review this plan, settle the open questions (§9) | ✅ Done 2026-11-27 |
-| 1 | Skeleton: types, status codes, X-macro config with compile-time checks, port layer, `StartOS`/`ShutdownOS`, `StartupHook`/`ShutdownHook`, app modes. **QEMU setup:** install `qemu-riscv32`, `test_app` for esp32c3, `tools/qemu.sh`, `//:qemu_test` | Empty config boots on C6 **and in QEMU**; host build; `bazel run //:qemu_test` passes |
+| 1 | 🔄 **In progress.** Skeleton: types, status codes, X-macro config with compile-time checks, port layer, `StartOS`/`ShutdownOS`, `StartupHook`/`ShutdownHook`, app modes. **QEMU setup:** install `qemu-riscv32`, `test_app` for esp32c3, `tools/qemu.sh`, `//:qemu_test` | Empty config boots on C6 **and in QEMU**; host build; `bazel run //:qemu_test` passes |
 | 2 | **BCC1 tasks**: `ActivateTask` (single activation, `E_OS_LIMIT`), `TerminateTask`, `ChainTask`, `Schedule`, `GetTaskID`, `GetTaskState`, preemptive and non-preemptive, priority mapping | Preemption and ordering tests pass |
 | 3 | **Resources**: ceiling protocol on odd priorities, `RES_SCHEDULER`, LIFO checks | Priority-inversion and time-slicing tests |
 | 4 | **ECC1**: extended tasks, events, `WAITING` state | Event wait/set tests from task and ISR |
@@ -317,7 +321,10 @@ Each phase ends with passing tests and a commit. From phase 1 on, "passing" mean
 ## 7. Test strategy
 
 - **Host (Bazel):** OSEK core + port layer against the **FreeRTOS-Kernel POSIX
-  port** (pinned `http_archive`, e.g. V11.1.0). Scenario tests record an
+  port** (pinned `http_archive`, **V11.3.3**). V11.1.0 deadlocked in about 25% of
+  runs in `vTaskEndScheduler`: deleting the idle task left its event mutex
+  owned by a cancelled thread. That is fixed upstream (robust mutexes, reworked
+  `vPortEndScheduler`). Scenario tests record an
   execution trace (`"A start, B preempts, B end, A end"`) and compare it with
   the expected OSEK order. The POSIX port uses signals, which conflict with
   ASan, so these targets build with `--config=nosan`.

@@ -1,0 +1,110 @@
+/*
+ * OSEK/VDX OS 2.2.3 API on top of FreeRTOS (ESP-IDF).
+ * Conformance classes BCC1 and ECC1. See docs/plan.md.
+ *
+ * The application provides "osek_cfg.h" with the static configuration as
+ * X-macros (see os_cfg.h for the format). Include only this header.
+ */
+#pragma once
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ------------------------------------------------------------------ types */
+
+typedef uint8_t StatusType;
+
+/* Standard status codes (OSEK/VDX OS 2.2.3, 13.1) */
+#define E_OK            ((StatusType)0)
+#define E_OS_ACCESS     ((StatusType)1)
+#define E_OS_CALLEVEL   ((StatusType)2)
+#define E_OS_ID         ((StatusType)3)
+#define E_OS_LIMIT      ((StatusType)4)
+#define E_OS_NOFUNC     ((StatusType)5)
+#define E_OS_RESOURCE   ((StatusType)6)
+#define E_OS_STATE      ((StatusType)7)
+#define E_OS_VALUE      ((StatusType)8)
+
+/* Implementation specific status codes start here */
+#define E_OS_SYS_FIRST  ((StatusType)32)
+
+typedef uint8_t  TaskType;
+typedef TaskType *TaskRefType;
+typedef uint8_t  TaskStateType;
+typedef TaskStateType *TaskStateRefType;
+
+#define RUNNING     ((TaskStateType)0)
+#define WAITING     ((TaskStateType)1)
+#define READY       ((TaskStateType)2)
+#define SUSPENDED   ((TaskStateType)3)
+
+#define INVALID_TASK ((TaskType)0xFF)
+
+typedef uint8_t AppModeType;
+
+/* Service identifiers, used by ErrorHook via OSErrorGetServiceId() */
+typedef enum {
+    OSServiceId_None = 0,
+    OSServiceId_ActivateTask,
+    OSServiceId_TerminateTask,
+    OSServiceId_ChainTask,
+    OSServiceId_Schedule,
+    OSServiceId_GetTaskID,
+    OSServiceId_GetTaskState,
+    OSServiceId_EnableAllInterrupts,
+    OSServiceId_DisableAllInterrupts,
+    OSServiceId_ResumeAllInterrupts,
+    OSServiceId_SuspendAllInterrupts,
+    OSServiceId_ResumeOSInterrupts,
+    OSServiceId_SuspendOSInterrupts,
+    OSServiceId_GetResource,
+    OSServiceId_ReleaseResource,
+    OSServiceId_SetEvent,
+    OSServiceId_ClearEvent,
+    OSServiceId_GetEvent,
+    OSServiceId_WaitEvent,
+    OSServiceId_GetAlarmBase,
+    OSServiceId_GetAlarm,
+    OSServiceId_SetRelAlarm,
+    OSServiceId_SetAbsAlarm,
+    OSServiceId_CancelAlarm,
+    OSServiceId_GetActiveApplicationMode,
+    OSServiceId_StartOS,
+    OSServiceId_ShutdownOS,
+} OSServiceIdType;
+
+/* ------------------------------------------------- constructional elements */
+
+#define TASK(name)          void OS_TASK_##name(void)
+#define DeclareTask(name)   extern void OS_TASK_##name(void)
+
+/* ------------------------------------------------------- configuration */
+
+#include "os_cfg.h"
+
+/* ------------------------------------------------------- OS services */
+
+/* Operating system execution control (13.7) */
+AppModeType GetActiveApplicationMode(void);
+void StartOS(AppModeType Mode);
+void ShutdownOS(StatusType Error);
+
+/* ------------------------------------------------------- hook routines */
+
+/* Hooks have weak empty defaults; define them in the application to use them. */
+void ErrorHook(StatusType Error);
+void PreTaskHook(void);
+void PostTaskHook(void);
+void StartupHook(void);
+void ShutdownHook(StatusType Error);
+
+/* Error information for ErrorHook (valid only inside ErrorHook) */
+OSServiceIdType os_error_service_id(void);
+#define OSErrorGetServiceId() os_error_service_id()
+
+#ifdef __cplusplus
+}
+#endif

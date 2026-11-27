@@ -1,0 +1,7 @@
+# Index 0 = task activation, index 1 = event wakeup (docs/plan.md §3.3)
+CONFIG_FREERTOS_TASK_NOTIFICATION_ARRAY_ENTRIES=2
+
+# Unity output from app_main / hooks
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+CONFIG_OSEK_STATUS_EXTENDED=y

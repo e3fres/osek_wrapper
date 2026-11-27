@@ -1,0 +1,52 @@
+# Host (Bazel) view of the OSEK component. ESP-IDF builds it via CMakeLists.txt.
+# Use osek_os() from osek.bzl to build the OS for a given osek_cfg.h.
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["osek.bzl"])
+
+cc_library(
+    name = "headers",
+    hdrs = [
+        "include/os.h",
+        "include/os_cfg.h",
+    ],
+    includes = ["include"],
+)
+
+# Internal headers; also used by white-box tests.
+cc_library(
+    name = "internal_headers",
+    hdrs = [
+        "port/os_port.h",
+        "src/os_internal.h",
+    ],
+    includes = [
+        "port",
+        "src",
+    ],
+    deps = [":headers"],
+)
+
+filegroup(
+    name = "srcs",
+    srcs = [
+        "port/os_port_freertos.c",
+        "src/error.c",
+        "src/hooks.c",
+        "src/os_config.c",
+        "src/startup.c",
+    ],
+)
+
+# Sources needed to compile-check a configuration (no FreeRTOS).
+filegroup(
+    name = "config_check_files",
+    srcs = [
+        "include/os.h",
+        "include/os_cfg.h",
+        "src/os_config.c",
+        "src/os_internal.h",
+    ],
+)

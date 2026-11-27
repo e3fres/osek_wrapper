@@ -6,3 +6,4 @@ sdkconfig.old
 # Bazel
 bazel-*
 user.bazelrc
+build_*/

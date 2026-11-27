@@ -1,0 +1,1 @@
+#define OS_TASKS(X) X(A, 1, BASICX, FULL, 2048, 0)

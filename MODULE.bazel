@@ -5,4 +5,21 @@ module(name = "osek_freertos", version = "0.0.0")
 bazel_dep(name = "rules_cc", version = "0.1.1")
 bazel_dep(name = "rules_shell", version = "0.4.0")
 
-# Phase 1 adds pinned http_archives for FreeRTOS-Kernel (POSIX port) and Unity.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+# Upstream FreeRTOS kernel; host tests use its POSIX port.
+http_archive(
+    name = "freertos_kernel",
+    build_file = "//third_party:freertos.BUILD",
+    sha256 = "943fc56e2fe32436923b29bb5c7a92a30e6c8dfdaaf7dd53d6250aba076825ec",
+    strip_prefix = "FreeRTOS-Kernel-11.3.3",
+    urls = ["https://github.com/FreeRTOS/FreeRTOS-Kernel/archive/refs/tags/V11.3.3.tar.gz"],
+)
+
+http_archive(
+    name = "unity",
+    build_file = "//third_party:unity.BUILD",
+    sha256 = "aa4c9fb1ae5fc5242f914c65f3557e817e40cb37f04a31e5ff76d1ab89dbf674",
+    strip_prefix = "Unity-2.6.0",
+    urls = ["https://github.com/ThrowTheSwitch/Unity/archive/refs/tags/v2.6.0.tar.gz"],
+)

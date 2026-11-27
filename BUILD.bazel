@@ -1,1 +1,39 @@
-# Root package. Targets are added from phase 1 on (see docs/plan.md §6).
+# Target builds (ESP-IDF via idf.py) and QEMU runs.
+#
+#   bazel run //:test_app_c6_build                     build test_app for the ESP32-C6
+#   bazel run //:test_app_c6_flash -- -p /dev/ttyACM0  flash + monitor the board
+#   bazel run //:qemu_test                             test_app on ESP32-C3 in QEMU, PASS/FAIL exit code
+#   bazel run //:qemu_run                              test_app in QEMU, interactive console
+#   bazel run //:qemu_debug                            QEMU halted with GDB server on :1234
+#
+# Host tests: bazel test //...
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+
+sh_binary(
+    name = "test_app_c6_build",
+    srcs = ["tools/idf.sh"],
+    args = ["test_app", "esp32c6", "build"],
+    tags = ["manual"],
+)
+
+sh_binary(
+    name = "test_app_c6_flash",
+    srcs = ["tools/idf.sh"],
+    args = ["test_app", "esp32c6", "flash", "monitor"],
+    tags = ["manual"],
+)
+
+[
+    sh_binary(
+        name = name,
+        srcs = ["tools/qemu.sh"],
+        args = [mode, "test_app"],
+        data = ["tools/idf.sh"],
+        tags = ["manual"],
+    )
+    for name, mode in [
+        ("qemu_test", "test"),
+        ("qemu_run", "run"),
+        ("qemu_debug", "gdb"),
+    ]
+]

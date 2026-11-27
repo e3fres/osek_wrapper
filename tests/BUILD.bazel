@@ -1,0 +1,100 @@
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//components/osek:osek.bzl", "osek_os")
+
+# FreeRTOSConfig.h for the upstream kernel (used by @freertos_kernel)
+cc_library(
+    name = "freertos_config",
+    hdrs = ["host/FreeRTOSConfig.h"],
+    includes = ["host"],
+    visibility = ["//visibility:public"],
+)
+
+# ---------------------------------------------------------------- configs
+
+[
+    cc_library(
+        name = cfg,
+        hdrs = ["scenarios/%s/osek_cfg.h" % cfg],
+        includes = ["scenarios/" + cfg],
+    )
+    for cfg in [
+        "cfg_empty",
+        "cfg_tasks",
+    ]
+]
+
+[
+    osek_os(
+        name = "os_" + cfg,
+        config = ":" + cfg,
+    )
+    for cfg in [
+        "cfg_empty",
+        "cfg_tasks",
+    ]
+]
+
+# ------------------------------------------------------------- scenarios
+# Same scenario sources as test_app/ runs on the target.
+
+cc_library(
+    name = "harness",
+    hdrs = ["scenarios/test_harness.h"],
+    includes = ["scenarios"],
+)
+
+def_scenario_deps = [
+    ":harness",
+    "//components/osek:internal_headers",
+    "@freertos_kernel//:freertos",
+    "@unity",
+]
+
+cc_test(
+    name = "startup_empty",
+    size = "small",
+    srcs = [
+        "host/main.c",
+        "scenarios/cfg_empty/tasks.c",
+        "scenarios/test_startup.c",
+    ],
+    deps = [":os_cfg_empty"] + def_scenario_deps,
+)
+
+cc_test(
+    name = "startup_tasks",
+    size = "small",
+    srcs = [
+        "host/main.c",
+        "scenarios/cfg_tasks/tasks.c",
+        "scenarios/test_startup.c",
+    ],
+    deps = [":os_cfg_tasks"] + def_scenario_deps,
+)
+
+# StartOS with a non-default application mode
+cc_test(
+    name = "startup_tasks_mode_service",
+    size = "small",
+    srcs = [
+        "host/main.c",
+        "scenarios/cfg_tasks/tasks.c",
+        "scenarios/test_startup.c",
+    ],
+    local_defines = ["TEST_START_MODE=ModeService"],
+    deps = [":os_cfg_tasks"] + def_scenario_deps,
+)
+
+# ------------------------------------------------- compile-time checks
+
+sh_test(
+    name = "config_compile_checks",
+    size = "small",
+    srcs = ["compile_fail/run.sh"],
+    data = glob(["compile_fail/*/*"]) + [
+        "scenarios/cfg_empty/osek_cfg.h",
+        "scenarios/cfg_tasks/osek_cfg.h",
+        "//components/osek:config_check_files",
+    ],
+)

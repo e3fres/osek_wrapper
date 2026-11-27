@@ -1,2 +1,6 @@
 build
+build_esp32c3
+build_esp32c6
 managed_components
+test_app/build_esp32c3
+test_app/build_esp32c6

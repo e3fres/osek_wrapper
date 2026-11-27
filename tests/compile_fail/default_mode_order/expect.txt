@@ -1,0 +1,1 @@
+OSDEFAULTAPPMODE must be the first application mode
