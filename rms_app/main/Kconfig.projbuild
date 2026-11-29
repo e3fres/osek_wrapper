@@ -19,11 +19,12 @@ menu "RMS test app"
             is checked and printed (OSEK_TEST_RESULT: PASS | FAIL).
 
     choice RMS_LED
-        prompt "Status LED (on while Task80ms runs a job)"
+        prompt "Status LED (toggled by every Task80ms job)"
         default RMS_LED_RGB
         help
-            ESP32-C6-DevKitC-1 / DevKitM-1 have an addressable RGB LED (WS2812)
-            on GPIO8. QEMU doesn't emulate RMT: use None there.
+            Addressable RGB LED (WS2812): SparkFun Thing Plus ESP32-C6 on
+            GPIO23, ESP32-C6-DevKitC-1 / DevKitM-1 on GPIO8.
+            QEMU doesn't emulate RMT: use None there.
 
         config RMS_LED_RGB
             bool "Addressable RGB LED (WS2812)"
@@ -37,7 +38,7 @@ menu "RMS test app"
         int "LED GPIO number"
         depends on !RMS_LED_NONE
         range 0 30
-        default 8
+        default 23
 
     config RMS_LED_BRIGHTNESS
         int "RGB LED brightness (0-255)"

@@ -1,12 +1,15 @@
 /*
  * Status LED backends (CONFIG_RMS_LED_*):
- *   RGB   addressable WS2812 (ESP32-C6-DevKitC-1 / DevKitM-1: GPIO8), via RMT
+ *   RGB   addressable WS2812 via RMT (SparkFun Thing Plus ESP32-C6: GPIO23,
+ *         ESP32-C6-DevKitC-1 / DevKitM-1: GPIO8)
  *   GPIO  plain LED on a GPIO
  *   NONE  no LED (QEMU: RMT isn't emulated)
  * Only called from task context (Task80ms): the RGB refresh waits for the
  * RMT transfer (~30 us for one LED).
  */
 #include "status_led.h"
+
+#include "esp_err.h"
 
 #include "esp_log.h"
 #include "sdkconfig.h"
@@ -29,18 +32,24 @@ void status_led_init(void)
         .flags.with_dma = false,
     };
     ESP_ERROR_CHECK(led_strip_new_rmt_device(&strip_config, &rmt_config, &s_strip));
-    led_strip_clear(s_strip);
+    ESP_ERROR_CHECK(led_strip_clear(s_strip));
     ESP_LOGI(TAG, "RGB LED on GPIO%d", CONFIG_RMS_LED_GPIO_NUM);
 }
 
 void status_led_set(bool on)
 {
+    esp_err_t err;
     if (on) {
         const uint32_t b = CONFIG_RMS_LED_BRIGHTNESS;
-        led_strip_set_pixel(s_strip, 0, 0, 0, b); /* blue */
-        led_strip_refresh(s_strip);
+        err = led_strip_set_pixel(s_strip, 0, 0, 0, b); /* blue */
+        if (err == ESP_OK) {
+            err = led_strip_refresh(s_strip);
+        }
     } else {
-        led_strip_clear(s_strip);
+        err = led_strip_clear(s_strip);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "LED update failed: %s", esp_err_to_name(err));
     }
 }
 
@@ -72,3 +81,10 @@ void status_led_set(bool on)
     (void)on;
 }
 #endif
+
+void status_led_toggle(void)
+{
+    static bool s_on;
+    s_on = !s_on;
+    status_led_set(s_on);
+}

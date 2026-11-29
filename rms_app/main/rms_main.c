@@ -182,9 +182,8 @@ TASK(Task40ms)
 TASK(Task80ms)
 {
     rms_job_t job = job_begin(Task80ms);
-    status_led_set(true); /* the slowest task's job is running */
+    status_led_toggle(); /* one blink edge per job of the slowest task */
     busy(s_work_iters[Task80ms]);
-    status_led_set(false);
     job_end(&job);
     TerminateTask();
 }
@@ -331,7 +330,6 @@ static void monitor_task(void *arg)
 void app_main(void)
 {
     status_led_init();
-    status_led_set(false);
     float iters_per_us = calibrate();
     uint32_t total_ppm = 0;
     for (TaskType i = 0; i < RMS_NUM_TASKS; i++) {
