@@ -7,6 +7,11 @@
 #   bazel run //:qemu_run [-- <scenario>]              one scenario in QEMU, interactive console
 #   bazel run //:qemu_debug [-- <scenario>]            QEMU halted with GDB server on :1234
 #
+#   bazel run //:rms_qemu_test                         rate monotonic app (rms_app) in QEMU, PASS/FAIL
+#   bazel run //:rms_board_test                        rate monotonic app on the C6 board (ESPPORT)
+#   bazel run //:rms_qemu_run                          rms_app in QEMU, interactive console
+#   bazel run //:rms_c6_flash                          flash rms_app to the C6 and open the monitor
+#
 # test_app runs one scenario per build (test_app/CMakeLists.txt). The C6
 # targets take it from the environment, e.g.
 #   OSEK_SCENARIO=startup bazel run //:test_app_c6_flash -- -p /dev/ttyACM0
@@ -57,5 +62,41 @@ sh_binary(
         "tools/idf.sh",
         "tools/serial_result.py",
     ],
+    tags = ["manual"],
+)
+
+# ------------------------------------------------ rms_app (rate monotonic)
+
+sh_binary(
+    name = "rms_qemu_test",
+    srcs = ["tools/qemu.sh"],
+    args = ["test", "rms_app"],
+    data = ["tools/idf.sh"],
+    tags = ["manual"],
+)
+
+sh_binary(
+    name = "rms_qemu_run",
+    srcs = ["tools/qemu.sh"],
+    args = ["run", "rms_app"],
+    data = ["tools/idf.sh"],
+    tags = ["manual"],
+)
+
+sh_binary(
+    name = "rms_board_test",
+    srcs = ["tools/board.sh"],
+    args = ["test", "rms_app"],
+    data = [
+        "tools/idf.sh",
+        "tools/serial_result.py",
+    ],
+    tags = ["manual"],
+)
+
+sh_binary(
+    name = "rms_c6_flash",
+    srcs = ["tools/idf.sh"],
+    args = ["rms_app", "esp32c6", "flash", "monitor"],
     tags = ["manual"],
 )

@@ -1,0 +1,48 @@
+menu "RMS test app"
+
+    config RMS_LOAD_PERCENT
+        int "Total CPU utilisation of the OSEK tasks (%)"
+        range 0 100
+        default 50
+        help
+            Split evenly: each of the 7 tasks busy-loops for
+            period * LOAD / 7 / 100 per activation. The periods are
+            harmonic, so rate monotonic scheduling meets every deadline up
+            to 100% (minus tick ISR and OS overhead).
+
+    config RMS_DURATION_MS
+        int "Test duration (ms)"
+        range 100 3600000
+        default 10000
+        help
+            After this time the tick stops releasing tasks and the result
+            is checked and printed (OSEK_TEST_RESULT: PASS | FAIL).
+
+    choice RMS_LED
+        prompt "Status LED (on while Task80ms runs a job)"
+        default RMS_LED_RGB
+        help
+            ESP32-C6-DevKitC-1 / DevKitM-1 have an addressable RGB LED (WS2812)
+            on GPIO8. QEMU doesn't emulate RMT: use None there.
+
+        config RMS_LED_RGB
+            bool "Addressable RGB LED (WS2812)"
+        config RMS_LED_GPIO
+            bool "Plain GPIO LED"
+        config RMS_LED_NONE
+            bool "None"
+    endchoice
+
+    config RMS_LED_GPIO_NUM
+        int "LED GPIO number"
+        depends on !RMS_LED_NONE
+        range 0 30
+        default 8
+
+    config RMS_LED_BRIGHTNESS
+        int "RGB LED brightness (0-255)"
+        depends on RMS_LED_RGB
+        range 1 255
+        default 32
+
+endmenu

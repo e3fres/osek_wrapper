@@ -8,3 +8,5 @@ test_app/build_esp32c3_startup
 test_app/build_esp32c6_startup
 test_app/build_esp32c3_tasks
 test_app/build_esp32c6_tasks
+rms_app/build_esp32c3
+rms_app/build_esp32c6

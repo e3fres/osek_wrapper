@@ -1,0 +1,2 @@
+# ESP32-C3 in QEMU: no RMT emulation, so no status LED
+CONFIG_RMS_LED_NONE=y
