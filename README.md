@@ -27,6 +27,7 @@ preemptive and non-preemptive tasks) work. Resources come in phase 3.
 | `bazel run //:qemu_test` | Build every `test_app` scenario for the ESP32-C3, run each in QEMU, exit 0 if all PASS |
 | `bazel run //:qemu_run [-- <scenario>]` | One scenario in QEMU with an interactive console |
 | `bazel run //:qemu_debug [-- <scenario>]` | QEMU halted with a GDB server on `:1234` |
+| `bazel run //:board_test` | Flash every `test_app` scenario to the C6 board (`ESPPORT`, default `/dev/ttyACM0`), read the result over serial, exit 0 if all PASS |
 | `bazel run //:test_app_c6_build` | Build `test_app` for the ESP32-C6 |
 | `bazel run //:test_app_c6_flash -- -p /dev/ttyACM0` | Flash and monitor the C6 board |
 

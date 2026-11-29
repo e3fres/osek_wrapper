@@ -2,6 +2,7 @@
 #
 #   bazel run //:test_app_c6_build                     build test_app for the ESP32-C6
 #   bazel run //:test_app_c6_flash -- -p /dev/ttyACM0  flash + monitor the board
+#   bazel run //:board_test                            every scenario on the C6 board (ESPPORT), PASS/FAIL exit code
 #   bazel run //:qemu_test                             every scenario on ESP32-C3 in QEMU, PASS/FAIL exit code
 #   bazel run //:qemu_run [-- <scenario>]              one scenario in QEMU, interactive console
 #   bazel run //:qemu_debug [-- <scenario>]            QEMU halted with GDB server on :1234
@@ -47,3 +48,14 @@ TEST_APP_SCENARIOS = [
         ("qemu_debug", ["gdb", "test_app"]),
     ]
 ]
+
+sh_binary(
+    name = "board_test",
+    srcs = ["tools/board.sh"],
+    args = ["test", "test_app"] + TEST_APP_SCENARIOS,
+    data = [
+        "tools/idf.sh",
+        "tools/serial_result.py",
+    ],
+    tags = ["manual"],
+)
