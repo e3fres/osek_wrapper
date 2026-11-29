@@ -1,4 +1,4 @@
-/* Configuration with tasks and two application modes (tasks don't run yet in phase 1). */
+/* Configuration with tasks and two application modes (the tasks only terminate). */
 #pragma once
 
 #define OS_APPMODES(X) X(OSDEFAULTAPPMODE) X(ModeService)

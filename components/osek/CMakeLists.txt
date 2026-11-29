@@ -12,7 +12,7 @@ if(NOT osek_cfg_dir)
 endif()
 
 idf_component_register(
-    SRCS "src/startup.c" "src/os_config.c" "src/error.c" "src/hooks.c"
+    SRCS "src/startup.c" "src/task.c" "src/os_config.c" "src/error.c" "src/hooks.c"
          "port/os_port_freertos.c"
     INCLUDE_DIRS "include" "${osek_cfg_dir}"
     PRIV_INCLUDE_DIRS "src" "port"

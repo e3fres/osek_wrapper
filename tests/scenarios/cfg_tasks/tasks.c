@@ -5,9 +5,9 @@
 #include "test_harness.h"
 #include "unity.h"
 
-TASK(TaskLow) {}
-TASK(TaskHigh) {}
-TASK(TaskNonPre) {}
+TASK(TaskLow) { TerminateTask(); }
+TASK(TaskHigh) { TerminateTask(); }
+TASK(TaskNonPre) { TerminateTask(); }
 
 void test_harness_check_config(void)
 {

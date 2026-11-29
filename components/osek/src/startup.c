@@ -26,14 +26,15 @@ void StartOS(AppModeType Mode)
 
     os_state.appmode = Mode;
     os_port_init();
-    /* Phase 2: create all OSEK tasks (suspended). */
+    os_task_init(); /* all tasks created, SUSPENDED */
 
     os_state.started = true;
     os_state.level = OS_LEVEL_STARTUPHOOK;
     StartupHook();
     os_state.level = OS_LEVEL_TASK;
+    os_state.running = true;
 
-    /* Phase 2: activate autostart tasks; phase 6: autostart alarms. */
+    os_task_autostart(Mode); /* phase 6: autostart alarms */
 
     os_port_start_finish(); /* deletes the calling thread, does not return */
 }
@@ -57,10 +58,12 @@ void ShutdownOS(StatusType Error)
         return;
     }
     os_state.shutting_down = true;
+    os_state.running = false;
+    os_port_stop_tasks(); /* no other OSEK task runs during ShutdownHook */
 
     os_state.level = OS_LEVEL_SHUTDOWNHOOK;
     ShutdownHook(Error);
 
-    /* Phase 2: suspend all OSEK tasks; phase 6: stop alarms. */
+    /* Phase 6: stop alarms. */
     os_port_shutdown(); /* does not return */
 }

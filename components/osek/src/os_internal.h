@@ -1,6 +1,7 @@
 /* Internal OS definitions. Not part of the public API. */
 #pragma once
 
+#include <setjmp.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -52,6 +53,36 @@ typedef struct {
 
 extern const os_task_cfg_t os_task_cfg[];
 
+/* ------------------------------------------------- task control blocks */
+
+/*
+ * Stored task state. RUNNING is stored once the task's body has started;
+ * GetTaskState reports such a task as READY while another thread runs
+ * (it has been preempted).
+ */
+typedef struct {
+    TaskStateType state;
+    uint8_t activations;     /* reserved for BCC2/ECC2 (plan §3.8), always 0 */
+    uint8_t resources;       /* number of resources held (phase 3) */
+    TaskType chain;          /* ChainTask successor, INVALID_TASK if none */
+    jmp_buf exit_ctx;        /* TerminateTask/ChainTask return to the runner */
+} os_tcb_t;
+
+extern os_tcb_t os_tcb[];
+
+/* ID range check. The limit is a parameter so a configuration with no
+ * objects doesn't trip -Wtype-limits. */
+static inline bool os_id_valid(unsigned id, unsigned count)
+{
+    return id < count;
+}
+
+/* Creates all OSEK tasks (suspended). Called by StartOS. */
+void os_task_init(void);
+
+/* Activates the autostart tasks of the given mode. Called by StartOS. */
+void os_task_autostart(AppModeType mode);
+
 /* ---------------------------------------------------------- OS state */
 
 typedef enum {
@@ -68,6 +99,7 @@ typedef enum {
 typedef struct {
     AppModeType appmode;
     bool started;
+    bool running;            /* tasks may be activated: after StartupHook, before ShutdownOS */
     bool shutting_down;
     os_level_t level;
     OSServiceIdType error_service;

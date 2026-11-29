@@ -4,9 +4,11 @@ The OSEK/VDX OS 2.2.3 API (conformance classes BCC1 and ECC1) on top of
 ESP-IDF's FreeRTOS, as a reusable ESP-IDF component. Reference target is the
 ESP32-C6; target tests also run on the ESP32-C3 in QEMU.
 
-**Status:** phase 1 (skeleton) of [docs/plan.md](docs/plan.md).
-`StartOS`, `ShutdownOS`, `GetActiveApplicationMode`, hooks, application modes
-and the compile-time configuration work. Tasks come in phase 2.
+**Status:** phase 2 (BCC1 tasks) of [docs/plan.md](docs/plan.md).
+`StartOS`, `ShutdownOS`, `GetActiveApplicationMode`, hooks, application modes,
+the compile-time configuration and task management (`ActivateTask`,
+`TerminateTask`, `ChainTask`, `Schedule`, `GetTaskID`, `GetTaskState`,
+preemptive and non-preemptive tasks) work. Resources come in phase 3.
 
 ## Requirements
 
@@ -22,13 +24,18 @@ and the compile-time configuration work. Tasks come in phase 2.
 | Command | What it does |
 |---------|--------------|
 | `bazel test //...` | Host tests: scenarios on the FreeRTOS POSIX port, plus compile-time config checks |
-| `bazel run //:qemu_test` | Build `test_app` for the ESP32-C3, run it in QEMU, exit 0 on PASS |
-| `bazel run //:qemu_run` | `test_app` in QEMU with an interactive console |
-| `bazel run //:qemu_debug` | QEMU halted with a GDB server on `:1234` |
+| `bazel run //:qemu_test` | Build every `test_app` scenario for the ESP32-C3, run each in QEMU, exit 0 if all PASS |
+| `bazel run //:qemu_run [-- <scenario>]` | One scenario in QEMU with an interactive console |
+| `bazel run //:qemu_debug [-- <scenario>]` | QEMU halted with a GDB server on `:1234` |
 | `bazel run //:test_app_c6_build` | Build `test_app` for the ESP32-C6 |
 | `bazel run //:test_app_c6_flash -- -p /dev/ttyACM0` | Flash and monitor the C6 board |
 
-Each chip has its own build directory and `sdkconfig` (`test_app/build_<chip>`).
+`test_app` runs one scenario per build, since each has its own OSEK
+configuration: `startup` (phase 1) and `tasks` (phase 2, the default).
+Select one with `OSEK_SCENARIO`, e.g.
+`OSEK_SCENARIO=startup bazel run //:test_app_c6_flash -- -p /dev/ttyACM0`.
+Each chip and scenario has its own build directory and `sdkconfig`
+(`test_app/build_<chip>_<scenario>`, or `build_<chip>` without a scenario).
 
 ## Using the component
 

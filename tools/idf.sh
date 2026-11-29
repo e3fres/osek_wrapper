@@ -6,6 +6,9 @@
 #
 # Each chip gets its own build directory and sdkconfig (<project>/build_<chip>),
 # so building for QEMU (esp32c3) never touches the ESP32-C6 configuration.
+#
+# OSEK_SCENARIO=<name> (test_app only) selects the test scenario; it is passed
+# to CMake and gets its own build directory, <project>/build_<chip>_<name>.
 set -euo pipefail
 
 if [[ -z "${BUILD_WORKSPACE_DIRECTORY:-}" ]]; then
@@ -35,7 +38,12 @@ if ! command -v qemu-system-riscv32 >/dev/null 2>&1; then
 fi
 
 build="${project}/build_${chip}"
-idf=(idf.py -C "${project}" -B "${build}" -D "SDKCONFIG=${build}/sdkconfig")
+idf=(idf.py -C "${project}")
+if [[ -n "${OSEK_SCENARIO:-}" ]]; then
+    build="${build}_${OSEK_SCENARIO}"
+    idf+=(-D "OSEK_SCENARIO=${OSEK_SCENARIO}")
+fi
+idf+=(-B "${build}" -D "SDKCONFIG=${build}/sdkconfig")
 
 # First use of this build directory: select the chip.
 if [[ ! -f "${build}/sdkconfig" ]] || ! grep -q "^CONFIG_IDF_TARGET=\"${chip}\"" "${build}/sdkconfig"; then

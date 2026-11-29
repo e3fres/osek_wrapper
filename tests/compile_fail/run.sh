@@ -11,7 +11,8 @@ compile() { # cfg_dir
     "$CC" -std=c11 -fsyntax-only -I"$1" -I"$OSEK/include" -I"$OSEK/src" "$OSEK/src/os_config.c" 2>&1
 }
 
-for dir in tests/scenarios/cfg_empty tests/scenarios/cfg_tasks; do
+for dir in tests/scenarios/cfg_*/; do
+    dir="${dir%/}"
     if out=$(compile "$dir"); then
         echo "ok    control $dir compiles"
     else

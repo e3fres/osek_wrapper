@@ -2,9 +2,13 @@
 #
 #   bazel run //:test_app_c6_build                     build test_app for the ESP32-C6
 #   bazel run //:test_app_c6_flash -- -p /dev/ttyACM0  flash + monitor the board
-#   bazel run //:qemu_test                             test_app on ESP32-C3 in QEMU, PASS/FAIL exit code
-#   bazel run //:qemu_run                              test_app in QEMU, interactive console
-#   bazel run //:qemu_debug                            QEMU halted with GDB server on :1234
+#   bazel run //:qemu_test                             every scenario on ESP32-C3 in QEMU, PASS/FAIL exit code
+#   bazel run //:qemu_run [-- <scenario>]              one scenario in QEMU, interactive console
+#   bazel run //:qemu_debug [-- <scenario>]            QEMU halted with GDB server on :1234
+#
+# test_app runs one scenario per build (test_app/CMakeLists.txt). The C6
+# targets take it from the environment, e.g.
+#   OSEK_SCENARIO=startup bazel run //:test_app_c6_flash -- -p /dev/ttyACM0
 #
 # Host tests: bazel test //...
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
@@ -23,17 +27,23 @@ sh_binary(
     tags = ["manual"],
 )
 
+# Scenarios of test_app, run in this order by //:qemu_test
+TEST_APP_SCENARIOS = [
+    "startup",
+    "tasks",
+]
+
 [
     sh_binary(
         name = name,
         srcs = ["tools/qemu.sh"],
-        args = [mode, "test_app"],
+        args = args,
         data = ["tools/idf.sh"],
         tags = ["manual"],
     )
-    for name, mode in [
-        ("qemu_test", "test"),
-        ("qemu_run", "run"),
-        ("qemu_debug", "gdb"),
+    for name, args in [
+        ("qemu_test", ["test", "test_app"] + TEST_APP_SCENARIOS),
+        ("qemu_run", ["run", "test_app"]),
+        ("qemu_debug", ["gdb", "test_app"]),
     ]
 ]

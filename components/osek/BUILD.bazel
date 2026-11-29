@@ -37,6 +37,7 @@ filegroup(
         "src/hooks.c",
         "src/os_config.c",
         "src/startup.c",
+        "src/task.c",
     ],
 )
 

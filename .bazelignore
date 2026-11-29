@@ -4,3 +4,7 @@ build_esp32c6
 managed_components
 test_app/build_esp32c3
 test_app/build_esp32c6
+test_app/build_esp32c3_startup
+test_app/build_esp32c6_startup
+test_app/build_esp32c3_tasks
+test_app/build_esp32c6_tasks

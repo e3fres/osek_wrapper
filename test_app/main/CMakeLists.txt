@@ -1,10 +1,16 @@
 set(scenarios "${CMAKE_CURRENT_LIST_DIR}/../../tests/scenarios")
 set(osek "${CMAKE_CURRENT_LIST_DIR}/../../components/osek")
 
+# Scenario sources, see ../CMakeLists.txt
+idf_build_get_property(scenario OSEK_SCENARIO)
+if(scenario STREQUAL "startup")
+    set(srcs "${scenarios}/test_startup.c" "${scenarios}/cfg_tasks/tasks.c")
+else()
+    set(srcs "${scenarios}/test_tasks.c")
+endif()
+
 idf_component_register(
-    SRCS "app_main.c"
-         "${scenarios}/test_startup.c"
-         "${scenarios}/cfg_tasks/tasks.c"
+    SRCS "app_main.c" ${srcs}
     INCLUDE_DIRS "${scenarios}"
     # white-box access to OS internals, as in the host tests
     PRIV_INCLUDE_DIRS "${osek}/src" "${osek}/port"

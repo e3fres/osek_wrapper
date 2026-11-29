@@ -107,35 +107,53 @@ configurations that don't fit or that give two tasks the same priority.
 
 ### 3.2 Tasks
 
-Every OSEK task is a static FreeRTOS task running a **runner loop**:
+Every OSEK task is a static FreeRTOS task running a **runner loop**
+(`src/task.c`):
 
 ```c
 static void runner(void *arg) {
-    os_tcb_t *t = arg;
     for (;;) {
-        port_wait_activation(t);          /* notification index 0 */
-        t->state = RUNNING;
-        if (t->non_preemptive)
-            port_set_prio(t, PRIO_SCHEDULER);
+        os_port_wait_activation();        /* notification index 0 */
+        critical { state = RUNNING; if NON: raise to OS_PRIO_SCHEDULER }
         PreTaskHook();
         if (setjmp(t->exit_ctx) == 0) {
-            t->entry();                   /* TASK(x) body */
-            os_error(E_OS_MISSINGEND);    /* returned without TerminateTask */
+            entry();                      /* TASK(x) body */
+            ErrorHook(E_OS_SYS_MISSINGEND); /* extended: returned without TerminateTask */
         }
         PostTaskHook();
-        os_task_finish(t);                /* SUSPENDED, events cleared, prio reset */
+        task_finish(id);                  /* SUSPENDED, prio reset, wake ChainTask successor */
     }
 }
 ```
 
+**Locking rule.** OSEK state is only changed inside a short critical section,
+and nothing in there can switch tasks. FreeRTOS calls that may switch
+(notify, lowering a priority) come after it, between `vTaskSuspendAll` /
+`xTaskResumeAll` when several must take effect together. Reason: on the
+FreeRTOS POSIX port a yield inside a critical section switches threads
+immediately (the nesting count is per thread), while ESP-IDF defers it to
+the end of the critical section. With this rule both ports behave the same.
+
 | Service | Implementation |
 |---------|----------------|
 | `TASK(x)` | `void OS_TASK_x(void)`. The body runs inside the runner. |
-| `ActivateTask(t)` | In a critical section: if `t` isn't `SUSPENDED`, return `E_OS_LIMIT` (BCC1/ECC1: one activation). Otherwise `READY`, then notify index 0. From ISR: `vTaskNotifyGiveIndexedFromISR` + yield. |
-| `TerminateTask()` | Checks: no resources held (`E_OS_RESOURCE`), not ISR level (`E_OS_CALLEVEL`). Then `longjmp(t->exit_ctx)`. |
-| `ChainTask(t)` | Activate `t`, then terminate, in one critical section so there's no window. Chaining to itself is allowed. |
-| `Schedule()` | Non-preemptive caller: drop to `BASE + 2p`, `taskYIELD()` so higher-priority ready tasks run, then raise back to `RES_SCHEDULER`. Preemptive caller: no-op (`E_OK`). |
-| `GetTaskID` / `GetTaskState` | Read from the TCB. |
+| `ActivateTask(t)` | Critical section: if `t` isn't `SUSPENDED`, `E_OS_LIMIT` (BCC1/ECC1: one activation), otherwise `READY`. Then notify index 0 (`FromISR` + `portYIELD_FROM_ISR` in an ISR). A higher-priority task preempts inside the notify. |
+| `TerminateTask()` | Checks: task level (`E_OS_CALLEVEL`, always checked since `longjmp` needs a task), no resources held (`E_OS_RESOURCE`). Then `longjmp(t->exit_ctx)`. |
+| `ChainTask(t)` | Critical section: check `t` (`E_OS_LIMIT`), mark it `READY` and record it as the successor. Then terminate. The successor is only **notified in `task_finish`**, after the caller is `SUSPENDED` and its priority reset, under the scheduler lock. A higher-priority successor therefore never sees its predecessor still running. Chaining to itself is one new activation of the same task. |
+| `Schedule()` | Non-preemptive caller: drop to `BASE + 2p` (lowering the own priority yields to every higher-priority ready task), then raise back to `OS_PRIO_SCHEDULER`. Preemptive caller: no-op (`E_OK`). |
+| `GetTaskID` | The OSEK task on the calling thread (the interrupted one in an ISR), `INVALID_TASK` otherwise. |
+| `GetTaskState` | From the TCB. A task stored as `RUNNING` whose thread isn't the caller's is reported `READY`: it has been preempted. No context-switch hook is needed for this. |
+| Autostart | `StartOS` activates all autostart tasks under the scheduler lock, so the highest-priority one runs first. |
+
+**Extension:** `ActivateTask` may also be called from plain FreeRTOS tasks
+(e.g. an ESP-IDF event handler), not only from OSEK tasks and ISRs.
+`TerminateTask`, `ChainTask` and `Schedule` return `E_OS_CALLEVEL` there.
+
+**Open for phase 7:** `os_state.level` is global. It is fine for the
+`StartOS`/`ShutdownOS` phases, but the "inside ErrorHook" and hook call
+levels need to be tracked per context (task or ISR), or an error in a task
+that preempts another task's `ErrorHook` is not reported. Call-level checks
+inside Pre/PostTaskHook are not enforced yet.
 
 `longjmp` is safe here: it stays within the same task's stack and is only
 used from task level outside any critical section. This is checked in extended
@@ -309,7 +327,7 @@ Each phase ends with passing tests and a commit. From phase 1 on, "passing" mean
 |-------|---------|---------------|
 | 0 | Review this plan, settle the open questions (§9) | ✅ Done 2026-11-27 |
 | 1 | 🔄 **Host ✅, QEMU ✅ (2026-11-27); ESP32-C6 board run pending.** Skeleton: types, status codes, X-macro config with compile-time checks, port layer, `StartOS`/`ShutdownOS`, `StartupHook`/`ShutdownHook`, app modes. **QEMU setup:** install `qemu-riscv32`, `test_app` for esp32c3, `tools/qemu.sh`, `//:qemu_test` | Empty config boots on C6 **and in QEMU**; host build; `bazel run //:qemu_test` passes |
-| 2 | **BCC1 tasks**: `ActivateTask` (single activation, `E_OS_LIMIT`), `TerminateTask`, `ChainTask`, `Schedule`, `GetTaskID`, `GetTaskState`, preemptive and non-preemptive, priority mapping | Preemption and ordering tests pass |
+| 2 | 🔄 **Host ✅, QEMU ✅ (2026-11-29); ESP32-C6 board run pending.** **BCC1 tasks**: `ActivateTask` (single activation, `E_OS_LIMIT`), `TerminateTask`, `ChainTask`, `Schedule`, `GetTaskID`, `GetTaskState`, preemptive and non-preemptive, priority mapping | Preemption and ordering tests pass |
 | 3 | **Resources**: ceiling protocol on odd priorities, `RES_SCHEDULER`, LIFO checks | Priority-inversion and time-slicing tests |
 | 4 | **ECC1**: extended tasks, events, `WAITING` state | Event wait/set tests from task and ISR |
 | 5 | **Interrupts**: interrupt API, `ISR(x)` category 2 wrapper, call-level checks | gptimer ISR activates task in QEMU and on C6; GPIO ISR on C6 |

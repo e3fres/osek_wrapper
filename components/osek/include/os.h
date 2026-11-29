@@ -31,6 +31,10 @@ typedef uint8_t StatusType;
 /* Implementation specific status codes start here */
 #define E_OS_SYS_FIRST  ((StatusType)32)
 
+/* A task body returned without TerminateTask/ChainTask (extended status).
+ * The task is terminated as if it had called TerminateTask. */
+#define E_OS_SYS_MISSINGEND ((StatusType)(E_OS_SYS_FIRST + 0))
+
 typedef uint8_t  TaskType;
 typedef TaskType *TaskRefType;
 typedef uint8_t  TaskStateType;
@@ -86,6 +90,14 @@ typedef enum {
 #include "os_cfg.h"
 
 /* ------------------------------------------------------- OS services */
+
+/* Task management (13.2) */
+StatusType ActivateTask(TaskType TaskID);
+StatusType TerminateTask(void);
+StatusType ChainTask(TaskType TaskID);
+StatusType Schedule(void);
+StatusType GetTaskID(TaskRefType TaskID);
+StatusType GetTaskState(TaskType TaskID, TaskStateRefType State);
 
 /* Operating system execution control (13.7) */
 AppModeType GetActiveApplicationMode(void);
