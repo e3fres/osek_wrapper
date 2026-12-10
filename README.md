@@ -4,13 +4,15 @@ The OSEK/VDX OS 2.2.3 API (conformance classes BCC1 and ECC1) on top of
 ESP-IDF's FreeRTOS, as a reusable ESP-IDF component. Reference target is the
 ESP32-C6; target tests also run on the ESP32-C3 in QEMU.
 
-**Status:** phases 1, 2 and 5 of [docs/plan.md](docs/plan.md) are done.
+**Status:** phases 1, 2, 5 and 6 of [docs/plan.md](docs/plan.md) are done.
 `StartOS`, `ShutdownOS`, `GetActiveApplicationMode`, hooks, application modes,
 the compile-time configuration, task management (`ActivateTask`,
 `TerminateTask`, `ChainTask`, `Schedule`, `GetTaskID`, `GetTaskState`,
-preemptive and non-preemptive tasks) and interrupts (the interrupt services,
-category 2 ISRs with `ISR(name)`, call-level checks) work. Resources (phase 3)
-and events (phase 4) come next.
+preemptive and non-preemptive tasks), interrupts (the interrupt services,
+category 2 ISRs with `ISR(name)`, call-level checks) and counters and alarms
+(a FreeRTOS-tick system counter, software counters with `IncrementCounter`,
+`ACTIVATETASK` and `ALARMCALLBACK` alarms, autostart alarms) work. Resources
+(phase 3) and events (phase 4, which also brings `SETEVENT` alarms) come next.
 
 ## Requirements
 
@@ -36,8 +38,8 @@ and events (phase 4) come next.
 | `bazel run //:rms_c6_flash` | Flash `rms_app` and watch its live statistics |
 
 `test_app` runs one scenario per build, since each has its own OSEK
-configuration: `startup` (phase 1), `tasks` (phase 2, the default) and
-`isr` (phase 5).
+configuration: `startup` (phase 1), `tasks` (phase 2, the default),
+`isr` (phase 5) and `alarms` (phase 6).
 Select one with `OSEK_SCENARIO`, e.g.
 `OSEK_SCENARIO=startup bazel run //:test_app_c6_flash -- -p /dev/ttyACM0`.
 Each chip and scenario has its own build directory and `sdkconfig`
@@ -70,6 +72,14 @@ gpio_isr_handler_add(BUTTON_GPIO, OS_ISR_ButtonIsr, NULL);
 
 Other interrupt handlers are category 1 and may only use the interrupt
 services. Don't register the wrapper with `ESP_INTR_FLAG_IRAM`.
+
+A cyclic alarm on the system counter (FreeRTOS tick, `CONFIG_FREERTOS_HZ`):
+
+```c
+#define OS_COUNTERS(X) X(SystemTimer, 0xFFFFFFFF, 1, 1, TICK)
+#define OS_ALARMS(X) \
+    X(AlarmLed, SystemTimer, ACTIVATETASK, Led, 0, OS_AUTOSTART(OSDEFAULTAPPMODE), 50, 50)
+```
 
 ## Layout
 

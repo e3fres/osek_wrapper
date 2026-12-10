@@ -27,6 +27,7 @@ void StartOS(AppModeType Mode)
     os_state.appmode = Mode;
     os_port_init();
     os_task_init(); /* all tasks created, SUSPENDED */
+    os_alarm_init();
 
     os_state.started = true;
     os_state.level = OS_LEVEL_STARTUPHOOK;
@@ -34,7 +35,12 @@ void StartOS(AppModeType Mode)
     os_state.level = OS_LEVEL_TASK;
     os_state.running = true;
 
-    os_task_autostart(Mode); /* phase 6: autostart alarms */
+    /* Tasks and alarms start together: no autostarted task runs before
+     * the autostart alarms are set. */
+    os_port_sched_lock();
+    os_task_autostart(Mode);
+    os_alarm_autostart(Mode); /* also starts the system counter */
+    os_port_sched_unlock();
 
     os_port_start_finish(); /* deletes the calling thread, does not return */
 }
@@ -68,6 +74,6 @@ void ShutdownOS(StatusType Error)
     os_state.level = OS_LEVEL_SHUTDOWNHOOK;
     ShutdownHook(Error);
 
-    /* Phase 6: stop alarms. */
+    /* Alarms stopped with os_state.running: counters no longer tick. */
     os_port_shutdown(); /* does not return */
 }

@@ -64,6 +64,12 @@ __attribute__((noreturn)) void os_port_shutdown(void);
 /* True when called from interrupt context. */
 bool os_port_in_isr(void);
 
+/* Calls handler() every FreeRTOS tick at interrupt level, from StartOS on:
+ * the FreeRTOS tick hook (ESP-IDF: on core 0; host: vApplicationTickHook,
+ * in the POSIX port's tick signal handler). os_port_in_isr() is true in
+ * it; a task woken there runs when the tick interrupt returns. */
+void os_port_tick_start(void (*handler)(void));
+
 /* ---------------------------------------------------------- interrupts */
 
 /* Masks every interrupt the OS can mask, from task or ISR context, and

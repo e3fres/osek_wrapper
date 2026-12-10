@@ -10,5 +10,7 @@ test_app/build_esp32c3_tasks
 test_app/build_esp32c6_tasks
 test_app/build_esp32c3_isr
 test_app/build_esp32c6_isr
+test_app/build_esp32c3_alarms
+test_app/build_esp32c6_alarms
 rms_app/build_esp32c3
 rms_app/build_esp32c6

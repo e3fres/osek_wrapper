@@ -33,6 +33,7 @@ filegroup(
     name = "srcs",
     srcs = [
         "port/os_port_freertos.c",
+        "src/alarm.c",
         "src/error.c",
         "src/hooks.c",
         "src/interrupt.c",

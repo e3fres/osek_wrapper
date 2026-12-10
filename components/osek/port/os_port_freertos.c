@@ -12,6 +12,7 @@
 #include "os_internal.h"
 
 #ifdef ESP_PLATFORM
+#include "esp_freertos_hooks.h"
 #include "esp_log.h"
 #include "esp_system.h"
 
@@ -25,6 +26,8 @@ _Static_assert(OS_PRIO_SCHEDULER < configMAX_PRIORITIES,
 #if defined(CONFIG_LWIP_TCPIP_TASK_PRIO) && (OS_PRIO_SCHEDULER >= CONFIG_LWIP_TCPIP_TASK_PRIO)
 #warning "OSEK priority band reaches the lwIP task priority; networking may stall"
 #endif
+_Static_assert(OS_TICK_RATE_HZ == configTICK_RATE_HZ,
+               "OS_TICK_RATE_HZ must be the FreeRTOS tick rate");
 #if configTASK_NOTIFICATION_ARRAY_ENTRIES < 2
 #error "OSEK needs 2 task notification indexes (CONFIG_FREERTOS_TASK_NOTIFICATION_ARRAY_ENTRIES=2)"
 #endif
@@ -52,6 +55,10 @@ static StaticTask_t *const s_task_mem[OS_NUM_TASKS + 1] = {OS_TASKS(OS_X_TASK_ME
 #undef OS_X_TASK_MEM_PTR
 
 static TaskHandle_t s_handle[OS_NUM_TASKS + 1];
+
+#ifndef ESP_PLATFORM
+static volatile bool s_in_tick; /* host: inside the tick interrupt (a signal handler) */
+#endif
 
 /* ------------------------------------------------------------ tasks */
 
@@ -98,6 +105,14 @@ void os_port_task_notify(TaskType id)
         BaseType_t woken = pdFALSE;
         vTaskNotifyGiveIndexedFromISR(s_handle[id], OS_NOTIFY_ACTIVATION, &woken);
         portYIELD_FROM_ISR(woken); /* the switch happens when the interrupt returns */
+        return;
+    }
+#else
+    if (s_in_tick) {
+        /* Host tick interrupt: the switch happens when the tick returns
+         * (FromISR marks the yield pending; portYIELD_FROM_ISR would switch
+         * threads inside the signal handler). */
+        vTaskNotifyGiveIndexedFromISR(s_handle[id], OS_NOTIFY_ACTIVATION, NULL);
         return;
     }
 #endif
@@ -196,6 +211,44 @@ void os_port_shutdown(void)
 #endif
 }
 
+/* ---------------------------------------------------------- tick source */
+
+#ifdef ESP_PLATFORM
+
+void os_port_tick_start(void (*handler)(void))
+{
+    ESP_ERROR_CHECK(esp_register_freertos_tick_hook_for_cpu(handler, 0));
+}
+
+#else /* host */
+
+#if configUSE_TICK_HOOK != 1
+#error "host: OSEK needs configUSE_TICK_HOOK 1 for the system counter"
+#endif
+
+static void (*volatile s_tick_handler)(void);
+
+/* The POSIX port's tick is a signal handler that counts as an interrupt
+ * (signals blocked, critical nesting raised). FreeRTOS calls this hook
+ * there, before it decides whether to switch tasks, so a task woken here
+ * with a FromISR call runs when the tick returns, as on the target. */
+void vApplicationTickHook(void)
+{
+    void (*handler)(void) = s_tick_handler;
+    if (handler != NULL) {
+        s_in_tick = true;
+        handler();
+        s_in_tick = false;
+    }
+}
+
+void os_port_tick_start(void (*handler)(void))
+{
+    s_tick_handler = handler;
+}
+
+#endif
+
 /* ---------------------------------------------------------- interrupts */
 
 #ifdef ESP_PLATFORM
@@ -240,7 +293,7 @@ static volatile unsigned s_isr_depth; /* simulated interrupt nesting */
 
 bool os_port_in_isr(void)
 {
-    return s_isr_depth != 0;
+    return s_isr_depth != 0 || s_in_tick;
 }
 
 /* No real interrupts: masking is a critical section, which keeps the
@@ -269,12 +322,18 @@ void os_port_int_resume_os(void)
 
 void os_port_isr_enter(void)
 {
+    if (s_in_tick) {
+        return; /* a real interrupt (the tick): nothing to simulate */
+    }
     vTaskSuspendAll();
     s_isr_depth++;
 }
 
 void os_port_isr_exit(void)
 {
+    if (s_in_tick) {
+        return;
+    }
     s_isr_depth--;
     (void)xTaskResumeAll(); /* a task woken by the ISR runs now */
 }

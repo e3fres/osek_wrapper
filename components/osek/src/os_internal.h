@@ -83,6 +83,62 @@ void os_task_init(void);
 /* Activates the autostart tasks of the given mode. Called by StartOS. */
 void os_task_autostart(AppModeType mode);
 
+/* ------------------------------------------------- counters and alarms */
+
+typedef enum { OS_COUNTER_TICK = 0, OS_COUNTER_SOFT = 1 } os_counter_type_t;
+typedef enum {
+    OS_ALARM_ACTIVATETASK = 0,
+    OS_ALARM_SETEVENT = 1,
+    OS_ALARM_ALARMCALLBACK = 2,
+} os_alarm_action_t;
+
+typedef struct {
+    AlarmBaseType base;
+    uint8_t type;            /* os_counter_type_t */
+} os_counter_cfg_t;
+
+typedef struct {
+    CounterType counter;
+    uint8_t action;          /* os_alarm_action_t */
+    TaskType task;           /* ACTIVATETASK, SETEVENT */
+    uint32_t event;          /* SETEVENT (phase 4) */
+    void (*callback)(void);  /* ALARMCALLBACK */
+    uint32_t autostart;      /* bit mask of application modes */
+    TickType alarmtime;
+    TickType cycletime;
+} os_alarm_cfg_t;
+
+extern const os_counter_cfg_t os_counter_cfg[];
+extern const os_alarm_cfg_t os_alarm_cfg[];
+
+/*
+ * Alarm control block. The armed alarms of a counter form a delta list,
+ * sorted by expiry: `delta` is the number of ticks after the previous
+ * alarm in the list (after now, for the head). 64 bits: a full counter
+ * wrap of a 32-bit counter is 2^32 ticks.
+ */
+typedef struct os_acb {
+    struct os_acb *next;
+    uint64_t delta;
+    TickType cycle;          /* 0: one-shot */
+    bool armed;
+} os_acb_t;
+
+typedef struct {
+    TickType value;
+    os_acb_t *head;          /* armed alarms, by expiry */
+} os_ccb_t;
+
+extern os_ccb_t os_ccb[];
+extern os_acb_t os_acb[];
+
+/* Resets counters and alarms. Called by StartOS before StartupHook. */
+void os_alarm_init(void);
+
+/* Sets the autostart alarms of the given mode and starts the system
+ * counter. Called by StartOS after the task autostart. */
+void os_alarm_autostart(AppModeType mode);
+
 /* ---------------------------------------------------------- OS state */
 
 typedef enum {
@@ -94,6 +150,7 @@ typedef enum {
     OS_LEVEL_POSTTASKHOOK,
     OS_LEVEL_STARTUPHOOK,
     OS_LEVEL_SHUTDOWNHOOK,
+    OS_LEVEL_ALARMCALLBACK,
 } os_level_t;
 
 typedef struct {

@@ -54,6 +54,20 @@ typedef TaskStateType *TaskStateRefType;
 
 typedef uint8_t AppModeType;
 
+/* Counters and alarms (13.6) */
+typedef uint32_t TickType;
+typedef TickType *TickRefType;
+
+typedef struct {
+    TickType maxallowedvalue; /* the counter wraps to 0 after this value */
+    TickType ticksperbase;    /* ticks per counter-specific unit (information only) */
+    TickType mincycle;        /* smallest cycle allowed for a cyclic alarm */
+} AlarmBaseType;
+typedef AlarmBaseType *AlarmBaseRefType;
+
+typedef uint8_t AlarmType;
+typedef uint8_t CounterType; /* extension (AUTOSAR): IncrementCounter */
+
 /* Service identifiers, used by ErrorHook via OSErrorGetServiceId() */
 typedef enum {
     OSServiceId_None = 0,
@@ -85,6 +99,8 @@ typedef enum {
     OSServiceId_ShutdownOS,
     /* Implementation specific: reported when a category 2 ISR returns. */
     OSServiceId_ISR,
+    /* Extension (AUTOSAR) */
+    OSServiceId_IncrementCounter,
 } OSServiceIdType;
 
 /* ------------------------------------------------- constructional elements */
@@ -112,6 +128,9 @@ typedef struct {
 
 void os_isr2_enter(os_isr_frame_t *frame);
 void os_isr2_exit(const os_isr_frame_t *frame);
+
+#define DeclareAlarm(name)      /* alarms are declared by the configuration */
+#define ALARMCALLBACK(name)     void OS_ALARMCB_##name(void)
 
 #define DeclareISR(name) extern void OS_ISR_##name(void *arg)
 #define ISR(name)                                                                           \
@@ -150,6 +169,19 @@ void ResumeAllInterrupts(void);
 void SuspendAllInterrupts(void);
 void ResumeOSInterrupts(void);
 void SuspendOSInterrupts(void);
+
+/* Alarms (13.6). Task and category 2 ISR level. An alarm callback runs at
+ * the interrupt level of the counter (the FreeRTOS tick for a TICK
+ * counter) and may only use Suspend/ResumeAllInterrupts. */
+StatusType GetAlarmBase(AlarmType AlarmID, AlarmBaseRefType Info);
+StatusType GetAlarm(AlarmType AlarmID, TickRefType Tick);
+StatusType SetRelAlarm(AlarmType AlarmID, TickType increment, TickType cycle);
+StatusType SetAbsAlarm(AlarmType AlarmID, TickType start, TickType cycle);
+StatusType CancelAlarm(AlarmType AlarmID);
+
+/* Extension (AUTOSAR): advances a SOFT counter by one tick and runs the
+ * actions of the alarms that expire. Task and category 2 ISR level. */
+StatusType IncrementCounter(CounterType CounterID);
 
 /* Operating system execution control (13.7) */
 AppModeType GetActiveApplicationMode(void);

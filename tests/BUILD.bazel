@@ -19,6 +19,7 @@ cc_library(
         includes = ["scenarios/" + cfg],
     )
     for cfg in [
+        "cfg_alarms",
         "cfg_bcc1",
         "cfg_empty",
         "cfg_isr",
@@ -32,6 +33,7 @@ cc_library(
         config = ":" + cfg,
     )
     for cfg in [
+        "cfg_alarms",
         "cfg_bcc1",
         "cfg_empty",
         "cfg_isr",
@@ -101,6 +103,17 @@ cc_test(
     deps = [":os_cfg_bcc1"] + def_scenario_deps,
 )
 
+# Phase 6: counters and alarms
+cc_test(
+    name = "alarms",
+    size = "small",
+    srcs = [
+        "host/main.c",
+        "scenarios/test_alarms.c",
+    ],
+    deps = [":os_cfg_alarms"] + def_scenario_deps,
+)
+
 # Phase 5: interrupts (simulated ISRs on the POSIX port)
 cc_test(
     name = "interrupts",
@@ -119,6 +132,7 @@ sh_test(
     size = "small",
     srcs = ["compile_fail/run.sh"],
     data = glob(["compile_fail/*/*"]) + [
+        "scenarios/cfg_alarms/osek_cfg.h",
         "scenarios/cfg_bcc1/osek_cfg.h",
         "scenarios/cfg_empty/osek_cfg.h",
         "scenarios/cfg_isr/osek_cfg.h",

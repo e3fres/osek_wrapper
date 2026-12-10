@@ -192,19 +192,50 @@ normally share one. That costs RAM (e.g. 8 tasks × 3 KB = 24 KB of the C6's
 
 ### 3.5 Counters and alarms
 
-- `SystemTimer` counter is driven by the FreeRTOS tick via
-  `esp_register_freertos_tick_hook()`, so it ticks at `CONFIG_FREERTOS_HZ`
-  (default 100 Hz). This runs in ISR context.
-- Each counter has a sorted delta list of armed alarms. On each tick the head
-  is checked and expired alarms run their action:
-  `ActivateTask` / `SetEvent` through the ISR path, or `ALARMCALLBACK(x)`.
-  Callbacks run in tick-ISR context, which matches OSEK.
-- An alarm that activates a task that is still running gets `E_OS_LIMIT`,
-  reported to `ErrorHook`. This is the normal BCC1 behaviour when a period
-  overruns.
-- `SetRelAlarm`, `SetAbsAlarm`, `CancelAlarm`, `GetAlarm`, `GetAlarmBase`,
-  `IncrementCounter` (software counters, from task or ISR).
+Implemented in `src/alarm.c` (phase 6).
+
+- Counters are configured with `OS_COUNTERS` (§4). Type `TICK`: driven by
+  the FreeRTOS tick, at most one, the system counter (`OSMAXALLOWEDVALUE`,
+  `OSTICKSPERBASE`, `OSMINCYCLE`, `OSTICKDURATION`). Type `SOFT`: advanced
+  by `IncrementCounter()` (extension, AUTOSAR name; task and category 2 ISR
+  level). Every counter gets `OSMAXALLOWEDVALUE_<name>` etc.
+- The TICK counter runs in the FreeRTOS tick hook:
+  `esp_register_freertos_tick_hook_for_cpu(…, 0)` on ESP-IDF, so it ticks at
+  `CONFIG_FREERTOS_HZ` (default 100 Hz). The processing runs as a category
+  2 ISR (the same enter/exit as `ISR(x)`). On the host it is
+  `vApplicationTickHook` in the POSIX port's tick signal handler; a task
+  woken there gets the `FromISR` notify, and the switch happens when the
+  tick returns. Counting is gated by `os_state.running`, so `ShutdownOS`
+  stops all alarms.
+- Each counter has a delta list of armed alarms, sorted by expiry; equal
+  expiries stay in the order they were set. A tick decrements the head only.
+  Expired alarms are unlinked (cyclic ones re-inserted) in the critical
+  section; their actions run after it. Deltas are 64-bit, so a full wrap of
+  a 32-bit counter (`SetAbsAlarm` to the current value) fits.
+- Actions: `ActivateTask` (an active task gives `E_OS_LIMIT`, reported to
+  `ErrorHook` by `ActivateTask`: the normal BCC1 overrun) or
+  `ALARMCALLBACK(x)`, called at the counter's interrupt level with call
+  level `OS_LEVEL_ALARMCALLBACK`. `SETEVENT` comes with events (phase 4);
+  until then a configuration using it fails to compile.
+- `IncrementCounter` at task level holds the scheduler lock while the
+  expired actions run, so every action runs before any task they
+  activate, as when the counter is driven from an ISR.
+- Services: `SetRelAlarm`, `SetAbsAlarm`, `CancelAlarm`, `GetAlarm`,
+  `GetAlarmBase`, `IncrementCounter`. `E_OS_STATE` and `E_OS_NOFUNC` in
+  both statuses; `E_OS_ID`, `E_OS_VALUE` and `E_OS_CALLEVEL` (before
+  StartOS, category 1 ISR, alarm callback) in extended status.
+- **Deviation:** `SetRelAlarm` with increment 0 returns `E_OS_VALUE`, as in
+  AUTOSAR; OSEK 2.2.3 leaves it open.
+- `StartOS` activates the autostart tasks and sets the autostart alarms
+  (`SetRelAlarm(alarm, alarmtime, cycletime)`) under one scheduler lock, so
+  no task runs before the alarms are set.
 - Optional later: a hardware counter on `gptimer` for sub-tick resolution.
+
+**Host tick timing:** the POSIX port's tick isn't real time. On this
+machine 50 ticks took 0.6 to 21 s, with or without the OSEK tick hook. Host
+tests check behaviour and counter values. Checks against the FreeRTOS tick
+(task start within the expiry tick, period ±1 tick) are exact on the
+target only.
 
 ### 3.6 Interrupts
 
@@ -295,8 +326,10 @@ change the public API.
 
 #define OS_RESOURCES(X)  X(ScheduleData, Fetch, Led)   /* users -> ceiling */
 #define OS_EVENTS(X)     X(EvWifiUp, Fetch) X(EvRefresh, Fetch)
-#define OS_COUNTERS(X)   X(SystemTimer, 0xFFFFFFFF, 1, 1)
-#define OS_ALARMS(X)     X(AlarmLed, SystemTimer, ACTIVATETASK, Led, 0)
+/*          name         max         ticksperbase  mincycle  type */
+#define OS_COUNTERS(X)   X(SystemTimer, 0xFFFFFFFF, 1,            1,        TICK)
+/*          name      counter      action        target  event  autostart                       alarmtime cycletime */
+#define OS_ALARMS(X)     X(AlarmLed, SystemTimer, ACTIVATETASK, Led,    0,     OS_AUTOSTART(OSDEFAULTAPPMODE), 50,       50)
 ```
 
 The X-macros generate IDs, control-block tables, static stacks, resource
@@ -359,7 +392,7 @@ Each phase ends with passing tests and a commit. From phase 1 on, "passing" mean
 | 3 | **Resources** (deferred, done after phase 5): ceiling protocol on odd priorities, `RES_SCHEDULER`, LIFO checks | Priority-inversion and time-slicing tests |
 | 4 | **ECC1** (deferred, done after phase 5): extended tasks, events, `WAITING` state | Event wait/set tests from task and ISR |
 | 5 | ✅ **Done: host, QEMU, ESP32-C6 board (2026-12-10).** **Interrupts**: interrupt API, `ISR(x)` category 2 wrapper, call-level checks | gptimer ISR activates task in QEMU and on C6; GPIO ISR on C6 |
-| 6 | **Counters/alarms**: tick-driven `SystemTimer`, software counters, all alarm actions | Tick counts exact in QEMU (`-icount`); period accuracy ±1 tick on C6; overrun → `E_OS_LIMIT` |
+| 6 | ✅ **Done: host, QEMU, ESP32-C6 board (2026-12-10).** **Counters/alarms**: tick-driven `SystemTimer`, software counters, all alarm actions | Tick counts exact in QEMU (`-icount`); period accuracy ±1 tick on C6; overrun → `E_OS_LIMIT` |
 | 7 | **Error handling**: extended status for every service, `ErrorHook`, `OSError*` macros | Every service's error codes tested |
 | 8 | Optional **OIL generator** | `.oil` → identical tables |
 | 9 | **Example** `examples/blink_osek`: LED task activated by a cyclic alarm, an extended task waiting for an ISR event, a resource shared between two tasks | Runs on ESP32-C6 and in QEMU (`bazel run //:qemu_example`, LOG backend), documented in README |
