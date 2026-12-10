@@ -1,2 +1,5 @@
 # ESP32-C3 in QEMU: no RMT emulation, so no status LED
 CONFIG_RMS_LED_NONE=y
+
+# QEMU time isn't real time (docs/plan.md §7.1): deadline misses are warnings
+CONFIG_RMS_STRICT_TIMING=n

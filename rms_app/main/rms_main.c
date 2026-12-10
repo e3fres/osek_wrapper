@@ -19,6 +19,8 @@
  *   - every task was activated 1 + ticks / period times, and completed each
  *   - no overruns
  *   - worst-case response time (release to TerminateTask) < period
+ * Without CONFIG_RMS_STRICT_TIMING (QEMU) the last two only warn, and the
+ * first allows for the overruns: activations + overruns = 1 + ticks / period.
  * and "OSEK_TEST_RESULT: PASS | FAIL" is printed (for tools/board.sh and
  * tools/qemu.sh).
  *
@@ -279,16 +281,29 @@ static void print_stats(void)
     }
 }
 
+#if CONFIG_RMS_STRICT_TIMING
+#define RMS_TIMING_STRICT 1
+#else
+#define RMS_TIMING_STRICT 0
+#endif
+
 static bool check_results(void)
 {
     bool ok = true;
+    uint32_t warnings = 0;
+    /* Deadline misses: failures, or warnings without strict timing. */
+    const char *const miss = RMS_TIMING_STRICT ? "FAIL" : "WARNING";
+
     for (TaskType i = 0; i < RMS_NUM_TASKS; i++) {
         const rms_stats_t *s = &s_stats[i];
         uint32_t expected = 1 + RMS_TICKS / period_ticks[i];
         uint32_t period_us = period_ticks[i] * RMS_TICK_US;
-        if (s->activations != expected) {
-            printf("FAIL %s: %" PRIu32 " activations, expected %" PRIu32 "\n", task_name[i],
-                   s->activations, expected);
+        /* Every release is either an activation or an overrun. */
+        uint32_t released = RMS_TIMING_STRICT ? s->activations : s->activations + s->overruns;
+        if (released != expected) {
+            printf("FAIL %s: %" PRIu32 " activations + %" PRIu32 " overruns, expected %" PRIu32
+                   " releases\n",
+                   task_name[i], s->activations, RMS_TIMING_STRICT ? 0 : s->overruns, expected);
             ok = false;
         }
         if (s->completions != s->activations) {
@@ -297,14 +312,21 @@ static bool check_results(void)
             ok = false;
         }
         if (s->overruns != 0) {
-            printf("FAIL %s: %" PRIu32 " overruns\n", task_name[i], s->overruns);
-            ok = false;
+            printf("%s %s: %" PRIu32 " overruns\n", miss, task_name[i], s->overruns);
+            warnings++;
         }
         if (s->max_resp_us >= period_us) {
-            printf("FAIL %s: worst response %" PRIu32 " us >= deadline %" PRIu32 " us\n",
+            printf("%s %s: worst response %" PRIu32 " us >= deadline %" PRIu32 " us\n", miss,
                    task_name[i], s->max_resp_us, period_us);
-            ok = false;
+            warnings++;
         }
+    }
+    if (RMS_TIMING_STRICT) {
+        ok = ok && warnings == 0;
+    } else if (warnings != 0) {
+        printf("%" PRIu32 " deadline warning(s): timing isn't checked here "
+               "(CONFIG_RMS_STRICT_TIMING off, e.g. QEMU)\n",
+               warnings);
     }
     return ok;
 }

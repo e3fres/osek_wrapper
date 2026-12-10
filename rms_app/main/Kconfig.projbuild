@@ -18,6 +18,16 @@ menu "RMS test app"
             After this time the tick stops releasing tasks and the result
             is checked and printed (OSEK_TEST_RESULT: PASS | FAIL).
 
+    config RMS_STRICT_TIMING
+        bool "Deadline misses fail the test"
+        default y
+        help
+            If enabled, overruns (E_OS_LIMIT) and responses longer than the
+            period fail the test. Disable it where time isn't real time, as
+            in QEMU: misses are then printed as warnings, and the test only
+            checks that every tick released its tasks (activations plus
+            overruns) and that every activated job completed.
+
     choice RMS_LED
         prompt "Status LED (toggled by every Task80ms job)"
         default RMS_LED_RGB
