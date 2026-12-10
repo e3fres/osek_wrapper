@@ -22,9 +22,9 @@
  * and "OSEK_TEST_RESULT: PASS | FAIL" is printed (for tools/board.sh and
  * tools/qemu.sh).
  *
- * Note: interrupt category 2 (ISR(x)) is phase 5 of docs/plan.md; until
- * then the gptimer callback calls ActivateTask directly, which takes the
- * FromISR path of the port.
+ * The tick is a category 2 ISR, ISR(RmsTick), called from the gptimer
+ * alarm callback. A plain callback is category 1 and may not call
+ * ActivateTask (E_OS_CALLEVEL).
  */
 #include <inttypes.h>
 #include <stdio.h>
@@ -71,6 +71,7 @@ static volatile uint32_t s_tick;
 static volatile bool s_done;
 static volatile int64_t s_last_tick_us;
 static volatile uint32_t s_max_tick_jitter_us; /* |tick interval - 1250 us| */
+static volatile uint32_t s_max_jitter_tick;    /* tick where it happened */
 static volatile uint32_t s_error_hook_calls;
 static volatile StatusType s_last_error;
 static int64_t s_t0_us;                     /* StartupHook: release of the autostart jobs */
@@ -190,11 +191,8 @@ TASK(Task80ms)
 
 /* ------------------------------------------------------- tick ISR */
 
-static bool on_tick(gptimer_handle_t timer, const gptimer_alarm_event_data_t *edata, void *ctx)
+ISR(RmsTick)
 {
-    (void)timer;
-    (void)edata;
-    (void)ctx;
     int64_t now = esp_timer_get_time();
     if (s_tick < 4) {
         s_first_tick_us[s_tick] = now;
@@ -204,11 +202,14 @@ static bool on_tick(gptimer_handle_t timer, const gptimer_alarm_event_data_t *ed
 
     uint32_t n = s_tick + 1;
     if (n > RMS_TICKS) {
-        return false; /* finished: no more releases */
+        return; /* finished: no more releases */
     }
     s_tick = n;
-    update_max(&s_max_tick_jitter_us,
-               interval > RMS_TICK_US ? interval - RMS_TICK_US : RMS_TICK_US - interval);
+    int64_t jitter = interval > RMS_TICK_US ? interval - RMS_TICK_US : RMS_TICK_US - interval;
+    if (jitter > (int64_t)s_max_tick_jitter_us) {
+        s_max_tick_jitter_us = (uint32_t)jitter;
+        s_max_jitter_tick = n;
+    }
 
     for (TaskType i = 0; i < RMS_NUM_TASKS; i++) {
         if (n % period_ticks[i] != 0) {
@@ -225,6 +226,14 @@ static bool on_tick(gptimer_handle_t timer, const gptimer_alarm_event_data_t *ed
     if (n == RMS_TICKS) {
         s_done = true;
     }
+}
+
+static bool on_tick(gptimer_handle_t timer, const gptimer_alarm_event_data_t *edata, void *ctx)
+{
+    (void)timer;
+    (void)edata;
+    (void)ctx;
+    OS_ISR_RmsTick(NULL);
     return false; /* ActivateTask already requested the context switch */
 }
 
@@ -256,9 +265,9 @@ static void print_stats(void)
 {
     uint32_t tick = s_tick;
     printf("t=%" PRIu32 ".%03" PRIu32 " s  tick=%" PRIu32 "  tick jitter max %" PRIu32
-           " us  ErrorHook %" PRIu32 "\n",
+           " us (tick %" PRIu32 ")  ErrorHook %" PRIu32 "\n",
            tick * RMS_TICK_US / 1000000u, tick * RMS_TICK_US / 1000u % 1000u, tick,
-           s_max_tick_jitter_us, s_error_hook_calls);
+           s_max_tick_jitter_us, s_max_jitter_tick, s_error_hook_calls);
     printf("  %-11s %7s %6s %8s %8s %4s %10s %9s\n", "task", "period", "work", "act", "done",
            "ovr", "max start", "max resp");
     for (TaskType i = 0; i < RMS_NUM_TASKS; i++) {

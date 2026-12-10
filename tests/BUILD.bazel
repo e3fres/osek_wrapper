@@ -21,6 +21,7 @@ cc_library(
     for cfg in [
         "cfg_bcc1",
         "cfg_empty",
+        "cfg_isr",
         "cfg_tasks",
     ]
 ]
@@ -33,6 +34,7 @@ cc_library(
     for cfg in [
         "cfg_bcc1",
         "cfg_empty",
+        "cfg_isr",
         "cfg_tasks",
     ]
 ]
@@ -99,6 +101,17 @@ cc_test(
     deps = [":os_cfg_bcc1"] + def_scenario_deps,
 )
 
+# Phase 5: interrupts (simulated ISRs on the POSIX port)
+cc_test(
+    name = "interrupts",
+    size = "small",
+    srcs = [
+        "host/main.c",
+        "scenarios/test_isr.c",
+    ],
+    deps = [":os_cfg_isr"] + def_scenario_deps,
+)
+
 # ------------------------------------------------- compile-time checks
 
 sh_test(
@@ -108,6 +121,7 @@ sh_test(
     data = glob(["compile_fail/*/*"]) + [
         "scenarios/cfg_bcc1/osek_cfg.h",
         "scenarios/cfg_empty/osek_cfg.h",
+        "scenarios/cfg_isr/osek_cfg.h",
         "scenarios/cfg_tasks/osek_cfg.h",
         "//components/osek:config_check_files",
     ],

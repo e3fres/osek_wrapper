@@ -208,17 +208,45 @@ normally share one. That costs RAM (e.g. 8 tasks × 3 KB = 24 KB of the C6's
 
 ### 3.6 Interrupts
 
+Implemented in `src/interrupt.c` (phase 5).
+
 | Service | Implementation |
 |---------|----------------|
-| `DisableAllInterrupts` / `EnableAllInterrupts` | `portDISABLE_INTERRUPTS` / `portENABLE_INTERRUPTS` (no nesting) |
-| `SuspendAllInterrupts` / `ResumeAllInterrupts` | Nesting counter around the above |
-| `SuspendOSInterrupts` / `ResumeOSInterrupts` | Nesting counter around `portENTER_CRITICAL` |
-| `ISR(x)` (category 2) | `void OS_ISR_x(void *arg)`. A wrapper sets "ISR level", calls the body and yields at exit when needed (`portYIELD_FROM_ISR`). Registered with `esp_intr_alloc` / `gpio_isr_handler_add`. |
-| Category 1 ISRs | Plain ESP-IDF ISRs. They must not call the OS API (checked in extended status). |
+| `DisableAllInterrupts` / `EnableAllInterrupts` | `portSET_INTERRUPT_MASK_FROM_ISR` / `portCLEAR_INTERRUPT_MASK_FROM_ISR` (raises the interrupt threshold; task and ISR context). No nesting. |
+| `SuspendAllInterrupts` / `ResumeAllInterrupts` | Nesting counter; the outermost pair masks/restores as above |
+| `SuspendOSInterrupts` / `ResumeOSInterrupts` | Nesting counter; the outermost pair is `portENTER_CRITICAL_SAFE` / `portEXIT_CRITICAL_SAFE` |
+| `ISR(x)` (category 2) | Defines the body and a wrapper `void OS_ISR_x(void *arg)`. The wrapper counts the ISR nesting and sets the call level to ISR2. Register the wrapper with `esp_intr_alloc` / `gpio_isr_handler_add`, or call it from a driver callback (gptimer `on_alarm`). `ActivateTask` from an ISR calls `portYIELD_FROM_ISR`; the switch happens when the outermost interrupt returns. |
+| Category 1 ISRs | Any other interrupt handler. Only the interrupt services are allowed there. |
 
-API functions detect ISR context with `xPortInIsrContext()` and use the
-`FromISR` FreeRTOS calls. The OSEK "allowed in context" table is enforced in
-extended status (`E_OS_CALLEVEL`).
+Every interrupt that can use FreeRTOS sits below the critical-section
+threshold, so "all" and "OS" interrupts are the same set on ESP-IDF.
+Interrupts above it (which can't call FreeRTOS anyway) stay enabled.
+Unmatched Resume/Enable calls are ignored. The interrupt state is global:
+a context with interrupts masked can't be preempted, and a category 2 ISR
+only runs while they are unmasked.
+
+**Call levels (extended status):**
+- A service other than the interrupt services, called from an ISR that
+  isn't category 2, returns `E_OS_CALLEVEL`. Category 1 means "in ISR
+  context with no category 2 ISR active", so a category 1 ISR nested in a
+  category 2 ISR isn't detected.
+- `TerminateTask`, `ChainTask` and `Schedule` return `E_OS_CALLEVEL` from
+  any ISR (already in phase 2).
+- Implementation specific: services that can reschedule (`ActivateTask`,
+  `TerminateTask`, `ChainTask`, `Schedule`) return `E_OS_SYS_DISABLEDINT`
+  while the caller has interrupts disabled or suspended (like AUTOSAR's
+  `E_OS_DISABLEDINT`). Reads such as `GetTaskID` stay allowed.
+- A task or category 2 ISR that ends with interrupts still masked gets
+  them unmasked, and `E_OS_SYS_DISABLEDINT` is reported
+  (`OSServiceId_TerminateTask` or `OSServiceId_ISR`). The unmask happens in
+  standard status too; otherwise nothing else could run.
+
+**Host tests:** the POSIX port has no interrupts. A test raises one by
+calling the ISR wrapper from a task; `os_port_isr_enter/exit` make
+`os_port_in_isr()` true and lock the scheduler, so a task woken by the ISR
+runs when it returns, as after a real interrupt. Masking is a critical
+section there. Tests that need real masking or a GPIO run on the target
+only.
 
 ### 3.7 Startup, shutdown, hooks, errors
 
@@ -328,9 +356,9 @@ Each phase ends with passing tests and a commit. From phase 1 on, "passing" mean
 | 0 | Review this plan, settle the open questions (§9) | ✅ Done 2026-11-27 |
 | 1 | ✅ **Done: host, QEMU (2026-11-27), ESP32-C6 board (2026-11-29).** Skeleton: types, status codes, X-macro config with compile-time checks, port layer, `StartOS`/`ShutdownOS`, `StartupHook`/`ShutdownHook`, app modes. **QEMU setup:** install `qemu-riscv32`, `test_app` for esp32c3, `tools/qemu.sh`, `//:qemu_test` | Empty config boots on C6 **and in QEMU**; host build; `bazel run //:qemu_test` passes |
 | 2 | ✅ **Done: host, QEMU, ESP32-C6 board (2026-11-29).** **BCC1 tasks**: `ActivateTask` (single activation, `E_OS_LIMIT`), `TerminateTask`, `ChainTask`, `Schedule`, `GetTaskID`, `GetTaskState`, preemptive and non-preemptive, priority mapping | Preemption and ordering tests pass |
-| 3 | **Resources**: ceiling protocol on odd priorities, `RES_SCHEDULER`, LIFO checks | Priority-inversion and time-slicing tests |
-| 4 | **ECC1**: extended tasks, events, `WAITING` state | Event wait/set tests from task and ISR |
-| 5 | **Interrupts**: interrupt API, `ISR(x)` category 2 wrapper, call-level checks | gptimer ISR activates task in QEMU and on C6; GPIO ISR on C6 |
+| 3 | **Resources** (deferred, done after phase 5): ceiling protocol on odd priorities, `RES_SCHEDULER`, LIFO checks | Priority-inversion and time-slicing tests |
+| 4 | **ECC1** (deferred, done after phase 5): extended tasks, events, `WAITING` state | Event wait/set tests from task and ISR |
+| 5 | ✅ **Done: host, QEMU, ESP32-C6 board (2026-12-10).** **Interrupts**: interrupt API, `ISR(x)` category 2 wrapper, call-level checks | gptimer ISR activates task in QEMU and on C6; GPIO ISR on C6 |
 | 6 | **Counters/alarms**: tick-driven `SystemTimer`, software counters, all alarm actions | Tick counts exact in QEMU (`-icount`); period accuracy ±1 tick on C6; overrun → `E_OS_LIMIT` |
 | 7 | **Error handling**: extended status for every service, `ErrorHook`, `OSError*` macros | Every service's error codes tested |
 | 8 | Optional **OIL generator** | `.oil` → identical tables |

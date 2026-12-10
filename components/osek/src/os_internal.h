@@ -103,9 +103,32 @@ typedef struct {
     bool shutting_down;
     os_level_t level;
     OSServiceIdType error_service;
+    /* Interrupt state (interrupt.c). Global, not per context: a context
+     * with interrupts masked can't be preempted, and a category 2 ISR
+     * only runs while they are unmasked. */
+    uint8_t isr2_nesting;      /* active category 2 ISRs */
+    bool int_all_disabled;     /* DisableAllInterrupts */
+    uint16_t int_all_nesting;  /* SuspendAllInterrupts */
+    uint16_t int_os_nesting;   /* SuspendOSInterrupts */
 } os_state_t;
 
 extern os_state_t os_state;
+
+/* True while the caller has interrupts disabled or suspended. */
+static inline bool os_int_locked(void)
+{
+    return os_state.int_all_disabled || os_state.int_all_nesting != 0 ||
+           os_state.int_os_nesting != 0;
+}
+
+/* Undoes every Disable/Suspend still in effect (a task or ISR ended with
+ * interrupts masked). */
+void os_int_force_unlock(void);
+
+/* True in an interrupt that isn't a category 2 ISR: category 1, or a plain
+ * ESP-IDF interrupt handler. Only the interrupt services are allowed there.
+ * A category 1 ISR nested in a category 2 ISR isn't detected. */
+bool os_in_isr1(void);
 
 /* Report an error to ErrorHook (if not already inside it). */
 void os_report_error(OSServiceIdType service, StatusType status);

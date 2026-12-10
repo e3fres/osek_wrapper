@@ -35,6 +35,7 @@ filegroup(
         "port/os_port_freertos.c",
         "src/error.c",
         "src/hooks.c",
+        "src/interrupt.c",
         "src/os_config.c",
         "src/startup.c",
         "src/task.c",

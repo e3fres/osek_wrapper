@@ -63,3 +63,24 @@ __attribute__((noreturn)) void os_port_shutdown(void);
 
 /* True when called from interrupt context. */
 bool os_port_in_isr(void);
+
+/* ---------------------------------------------------------- interrupts */
+
+/* Masks every interrupt the OS can mask, from task or ISR context, and
+ * returns the previous state for os_port_int_restore_all(). */
+unsigned os_port_int_disable_all(void);
+void os_port_int_restore_all(unsigned state);
+
+/* Masks / unmasks the interrupts that may call OS services (category 2).
+ * On ESP-IDF this is the same set as above: every interrupt that can use
+ * FreeRTOS. */
+void os_port_int_suspend_os(void);
+void os_port_int_resume_os(void);
+
+/* Interrupt entry and exit, called by the category 2 ISR wrapper. ESP-IDF:
+ * nothing to do. Host: the POSIX port has no interrupts, so a test "raises"
+ * one by calling the ISR (or this pair around a category 1 body) from a
+ * task: os_port_in_isr() becomes true and the scheduler is locked, so a
+ * task woken by the ISR runs when it returns, as after a real interrupt. */
+void os_port_isr_enter(void);
+void os_port_isr_exit(void);

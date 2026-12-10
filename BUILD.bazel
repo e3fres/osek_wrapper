@@ -37,6 +37,7 @@ sh_binary(
 TEST_APP_SCENARIOS = [
     "startup",
     "tasks",
+    "isr",
 ]
 
 [

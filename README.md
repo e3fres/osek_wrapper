@@ -4,11 +4,13 @@ The OSEK/VDX OS 2.2.3 API (conformance classes BCC1 and ECC1) on top of
 ESP-IDF's FreeRTOS, as a reusable ESP-IDF component. Reference target is the
 ESP32-C6; target tests also run on the ESP32-C3 in QEMU.
 
-**Status:** phase 2 (BCC1 tasks) of [docs/plan.md](docs/plan.md).
+**Status:** phases 1, 2 and 5 of [docs/plan.md](docs/plan.md) are done.
 `StartOS`, `ShutdownOS`, `GetActiveApplicationMode`, hooks, application modes,
-the compile-time configuration and task management (`ActivateTask`,
+the compile-time configuration, task management (`ActivateTask`,
 `TerminateTask`, `ChainTask`, `Schedule`, `GetTaskID`, `GetTaskState`,
-preemptive and non-preemptive tasks) work. Resources come in phase 3.
+preemptive and non-preemptive tasks) and interrupts (the interrupt services,
+category 2 ISRs with `ISR(name)`, call-level checks) work. Resources (phase 3)
+and events (phase 4) come next.
 
 ## Requirements
 
@@ -30,9 +32,12 @@ preemptive and non-preemptive tasks) work. Resources come in phase 3.
 | `bazel run //:board_test` | Flash every `test_app` scenario to the C6 board (`ESPPORT`, default `/dev/ttyACM0`), read the result over serial, exit 0 if all PASS |
 | `bazel run //:test_app_c6_build` | Build `test_app` for the ESP32-C6 |
 | `bazel run //:test_app_c6_flash -- -p /dev/ttyACM0` | Flash and monitor the C6 board |
+| `bazel run //:rms_board_test` / `//:rms_qemu_test` | Rate monotonic demo (`rms_app`, 7 tasks, 1.25 ms tick ISR) on the C6 board / in QEMU |
+| `bazel run //:rms_c6_flash` | Flash `rms_app` and watch its live statistics |
 
 `test_app` runs one scenario per build, since each has its own OSEK
-configuration: `startup` (phase 1) and `tasks` (phase 2, the default).
+configuration: `startup` (phase 1), `tasks` (phase 2, the default) and
+`isr` (phase 5).
 Select one with `OSEK_SCENARIO`, e.g.
 `OSEK_SCENARIO=startup bazel run //:test_app_c6_flash -- -p /dev/ttyACM0`.
 Each chip and scenario has its own build directory and `sdkconfig`
@@ -53,6 +58,19 @@ The application provides `osek_cfg.h` (format in
 `components/osek/include/os_cfg.h`) and calls `StartOS(OSDEFAULTAPPMODE)` from
 `app_main`.
 
+A category 2 ISR is defined with `ISR(name)`, which also generates the
+handler `void OS_ISR_name(void *arg)`:
+
+```c
+ISR(ButtonIsr) { ActivateTask(Worker); }
+
+gpio_isr_handler_add(BUTTON_GPIO, OS_ISR_ButtonIsr, NULL);
+// or from a driver callback, e.g. gptimer on_alarm: OS_ISR_TickIsr(NULL);
+```
+
+Other interrupt handlers are category 1 and may only use the interrupt
+services. Don't register the wrapper with `ESP_INTR_FLAG_IRAM`.
+
 ## Layout
 
 ```
@@ -61,7 +79,8 @@ tests/scenarios/      scenarios shared by host tests and test_app, configuration
 tests/host/           host harness and FreeRTOSConfig.h
 tests/compile_fail/   configurations that must not compile
 test_app/             ESP-IDF test app (ESP32-C6 board, ESP32-C3 QEMU)
+rms_app/              rate monotonic demo application
 third_party/          BUILD files for FreeRTOS-Kernel and Unity
-tools/                idf.sh, qemu.sh
+tools/                idf.sh, qemu.sh, board.sh, serial_result.py
 docs/plan.md          design and phases
 ```

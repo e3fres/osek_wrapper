@@ -42,6 +42,10 @@ void StartOS(AppModeType Mode)
 void ShutdownOS(StatusType Error)
 {
 #if OS_STATUS_EXTENDED
+    if (os_in_isr1()) {
+        os_report_error(OSServiceId_ShutdownOS, E_OS_CALLEVEL);
+        return;
+    }
     switch (os_state.level) {
     case OS_LEVEL_INIT:
     case OS_LEVEL_TASK:

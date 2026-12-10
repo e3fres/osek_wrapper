@@ -84,6 +84,15 @@ static void runner(void *arg)
             os_report_error(OSServiceId_TerminateTask, E_OS_SYS_MISSINGEND);
 #endif
         }
+        if (os_int_locked()) {
+            /* Ended with interrupts masked (returned from the body, or
+             * TerminateTask in standard status): unmask them, or nothing
+             * else could run. */
+            os_int_force_unlock();
+#if OS_STATUS_EXTENDED
+            os_report_error(OSServiceId_TerminateTask, E_OS_SYS_DISABLEDINT);
+#endif
+        }
         PostTaskHook();
         task_finish(id);
     }
@@ -128,8 +137,10 @@ StatusType ActivateTask(TaskType TaskID)
 {
     StatusType st;
 #if OS_STATUS_EXTENDED
-    if (!os_running()) {
+    if (!os_running() || os_in_isr1()) {
         st = E_OS_CALLEVEL;
+    } else if (os_int_locked()) {
+        st = E_OS_SYS_DISABLEDINT;
     } else if (!os_id_valid(TaskID, OS_NUM_TASKS)) {
         st = E_OS_ID;
     } else
@@ -152,7 +163,9 @@ StatusType TerminateTask(void)
         st = E_OS_CALLEVEL;
     }
 #if OS_STATUS_EXTENDED
-    else if (os_tcb[self].resources != 0) {
+    else if (os_int_locked()) {
+        st = E_OS_SYS_DISABLEDINT;
+    } else if (os_tcb[self].resources != 0) {
         st = E_OS_RESOURCE;
     }
 #endif
@@ -171,7 +184,9 @@ StatusType ChainTask(TaskType TaskID)
         st = E_OS_CALLEVEL;
     }
 #if OS_STATUS_EXTENDED
-    else if (!os_id_valid(TaskID, OS_NUM_TASKS)) {
+    else if (os_int_locked()) {
+        st = E_OS_SYS_DISABLEDINT;
+    } else if (!os_id_valid(TaskID, OS_NUM_TASKS)) {
         st = E_OS_ID;
     } else if (os_tcb[self].resources != 0) {
         st = E_OS_RESOURCE;
@@ -206,6 +221,8 @@ StatusType Schedule(void)
 #if OS_STATUS_EXTENDED
     if (self == INVALID_TASK) {
         st = E_OS_CALLEVEL;
+    } else if (os_int_locked()) {
+        st = E_OS_SYS_DISABLEDINT;
     } else if (os_tcb[self].resources != 0) {
         st = E_OS_RESOURCE;
     }
@@ -226,6 +243,12 @@ StatusType Schedule(void)
 
 StatusType GetTaskID(TaskRefType TaskID)
 {
+#if OS_STATUS_EXTENDED
+    if (os_in_isr1()) {
+        os_report_error(OSServiceId_GetTaskID, E_OS_CALLEVEL);
+        return E_OS_CALLEVEL;
+    }
+#endif
     /* From an ISR this is the interrupted task (if it is an OSEK task). */
     TaskType id = os_port_current_task();
     if (id != INVALID_TASK && os_tcb[id].state != RUNNING) {
@@ -238,9 +261,15 @@ StatusType GetTaskID(TaskRefType TaskID)
 StatusType GetTaskState(TaskType TaskID, TaskStateRefType State)
 {
 #if OS_STATUS_EXTENDED
-    if (!os_id_valid(TaskID, OS_NUM_TASKS)) {
-        os_report_error(OSServiceId_GetTaskState, E_OS_ID);
-        return E_OS_ID;
+    StatusType st = E_OK;
+    if (os_in_isr1()) {
+        st = E_OS_CALLEVEL;
+    } else if (!os_id_valid(TaskID, OS_NUM_TASKS)) {
+        st = E_OS_ID;
+    }
+    if (st != E_OK) {
+        os_report_error(OSServiceId_GetTaskState, st);
+        return st;
     }
 #endif
     TaskStateType s = os_tcb[TaskID].state;

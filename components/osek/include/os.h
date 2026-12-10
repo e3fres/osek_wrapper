@@ -35,6 +35,11 @@ typedef uint8_t StatusType;
  * The task is terminated as if it had called TerminateTask. */
 #define E_OS_SYS_MISSINGEND ((StatusType)(E_OS_SYS_FIRST + 0))
 
+/* A service that may reschedule was called while interrupts are disabled or
+ * suspended (extended status), or a task or category 2 ISR ended with
+ * interrupts still disabled or suspended (they are enabled again). */
+#define E_OS_SYS_DISABLEDINT ((StatusType)(E_OS_SYS_FIRST + 1))
+
 typedef uint8_t  TaskType;
 typedef TaskType *TaskRefType;
 typedef uint8_t  TaskStateType;
@@ -78,12 +83,49 @@ typedef enum {
     OSServiceId_GetActiveApplicationMode,
     OSServiceId_StartOS,
     OSServiceId_ShutdownOS,
+    /* Implementation specific: reported when a category 2 ISR returns. */
+    OSServiceId_ISR,
 } OSServiceIdType;
 
 /* ------------------------------------------------- constructional elements */
 
 #define TASK(name)          void OS_TASK_##name(void)
 #define DeclareTask(name)   extern void OS_TASK_##name(void)
+
+/*
+ * Category 2 interrupt service routine (OSEK 2.2.3, 12.4 and 13.3):
+ *
+ *   ISR(TimerIsr) { ActivateTask(Worker); }
+ *
+ * defines the body and a wrapper `void OS_ISR_TimerIsr(void *arg)`. The
+ * wrapper is the interrupt handler: register it with esp_intr_alloc() or
+ * gpio_isr_handler_add(), or call it from a driver callback (gptimer
+ * on_alarm). Rescheduling happens when the outermost interrupt returns.
+ * Don't register it with ESP_INTR_FLAG_IRAM: the OS code is not in IRAM.
+ *
+ * Any other interrupt handler is category 1: it may only use the
+ * interrupt services below (Enable/Disable/Suspend/Resume...).
+ */
+typedef struct {
+    uint8_t level; /* internal: call level of the interrupted context */
+} os_isr_frame_t;
+
+void os_isr2_enter(os_isr_frame_t *frame);
+void os_isr2_exit(const os_isr_frame_t *frame);
+
+#define DeclareISR(name) extern void OS_ISR_##name(void *arg)
+#define ISR(name)                                                                           \
+    static void OS_ISR_BODY_##name(void);                                                   \
+    DeclareISR(name);                                                                       \
+    void OS_ISR_##name(void *arg)                                                           \
+    {                                                                                       \
+        os_isr_frame_t os_isr_frame_;                                                       \
+        (void)arg;                                                                          \
+        os_isr2_enter(&os_isr_frame_);                                                      \
+        OS_ISR_BODY_##name();                                                               \
+        os_isr2_exit(&os_isr_frame_);                                                       \
+    }                                                                                       \
+    static void OS_ISR_BODY_##name(void)
 
 /* ------------------------------------------------------- configuration */
 
@@ -98,6 +140,16 @@ StatusType ChainTask(TaskType TaskID);
 StatusType Schedule(void);
 StatusType GetTaskID(TaskRefType TaskID);
 StatusType GetTaskState(TaskType TaskID, TaskStateRefType State);
+
+/* Interrupt handling (13.3). Task, category 1 and category 2 ISR level.
+ * Disable/EnableAllInterrupts don't nest; the Suspend/Resume pairs do. A
+ * Resume or Enable without a matching Suspend or Disable is ignored. */
+void EnableAllInterrupts(void);
+void DisableAllInterrupts(void);
+void ResumeAllInterrupts(void);
+void SuspendAllInterrupts(void);
+void ResumeOSInterrupts(void);
+void SuspendOSInterrupts(void);
 
 /* Operating system execution control (13.7) */
 AppModeType GetActiveApplicationMode(void);

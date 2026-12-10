@@ -93,13 +93,17 @@ TaskType os_port_current_task(void)
 
 void os_port_task_notify(TaskType id)
 {
+#ifdef ESP_PLATFORM
     if (os_port_in_isr()) {
         BaseType_t woken = pdFALSE;
         vTaskNotifyGiveIndexedFromISR(s_handle[id], OS_NOTIFY_ACTIVATION, &woken);
-        portYIELD_FROM_ISR(woken);
-    } else {
-        xTaskNotifyGiveIndexed(s_handle[id], OS_NOTIFY_ACTIVATION);
+        portYIELD_FROM_ISR(woken); /* the switch happens when the interrupt returns */
+        return;
     }
+#endif
+    /* Host: a simulated ISR holds the scheduler lock, so the woken task
+     * runs at os_port_isr_exit(). */
+    xTaskNotifyGiveIndexed(s_handle[id], OS_NOTIFY_ACTIVATION);
 }
 
 void os_port_wait_activation(void)
@@ -192,11 +196,87 @@ void os_port_shutdown(void)
 #endif
 }
 
+/* ---------------------------------------------------------- interrupts */
+
+#ifdef ESP_PLATFORM
+
 bool os_port_in_isr(void)
 {
-#ifdef ESP_PLATFORM
     return xPortInIsrContext() != 0;
-#else
-    return false; /* the POSIX port has no interrupt context */
-#endif
 }
+
+unsigned os_port_int_disable_all(void)
+{
+    /* Raises the interrupt threshold: works in task and ISR context. */
+    return (unsigned)portSET_INTERRUPT_MASK_FROM_ISR();
+}
+
+void os_port_int_restore_all(unsigned state)
+{
+    portCLEAR_INTERRUPT_MASK_FROM_ISR((UBaseType_t)state);
+}
+
+void os_port_int_suspend_os(void)
+{
+    portENTER_CRITICAL_SAFE(&s_lock);
+}
+
+void os_port_int_resume_os(void)
+{
+    portEXIT_CRITICAL_SAFE(&s_lock);
+}
+
+void os_port_isr_enter(void)
+{
+}
+
+void os_port_isr_exit(void)
+{
+}
+
+#else /* host: FreeRTOS POSIX port */
+
+static volatile unsigned s_isr_depth; /* simulated interrupt nesting */
+
+bool os_port_in_isr(void)
+{
+    return s_isr_depth != 0;
+}
+
+/* No real interrupts: masking is a critical section, which keeps the
+ * FreeRTOS tick (a signal) and other threads out. */
+unsigned os_port_int_disable_all(void)
+{
+    taskENTER_CRITICAL();
+    return 0;
+}
+
+void os_port_int_restore_all(unsigned state)
+{
+    (void)state;
+    taskEXIT_CRITICAL();
+}
+
+void os_port_int_suspend_os(void)
+{
+    taskENTER_CRITICAL();
+}
+
+void os_port_int_resume_os(void)
+{
+    taskEXIT_CRITICAL();
+}
+
+void os_port_isr_enter(void)
+{
+    vTaskSuspendAll();
+    s_isr_depth++;
+}
+
+void os_port_isr_exit(void)
+{
+    s_isr_depth--;
+    (void)xTaskResumeAll(); /* a task woken by the ISR runs now */
+}
+
+#endif
